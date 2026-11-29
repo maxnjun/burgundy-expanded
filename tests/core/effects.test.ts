@@ -7,6 +7,9 @@ import { deriveRegions } from "../../src/game/boards/regions";
 import { adjustmentValid, planAdjustment } from "../../src/game/core/modifiers";
 import { MONASTERY_BUILDINGS } from "../../src/game/core/monasteries";
 import { finalScore } from "../../src/game/core/phases";
+import { automaticBuildingAction } from "../../src/game/core/engine";
+import { beginHistory,recordTurnAction,undoTurn } from "../../src/game/turn-history";
+import {createActionLog,readActionLog} from "../../src/game/action-log";
 function geometry(s: TestState) { for (const r of deriveRegions(s.players[0].duchy.cells))
     for (const id of r.cellIds)
         s.players[0].duchy.cells.find(c => c.id === id)!.regionId = r.id; }
@@ -98,6 +101,45 @@ test("a building with no available benefit may explicitly finish its immediate w
     assert.deepEqual(next.turn.pendingChoice!.options.map(o => o.id), ["skip"]);
     assert.equal(act(next, { type: "resolve-choice", playerId: "p1", choiceId: next.turn.pendingChoice!.id, optionId: "skip" }).turn.pendingChoice, null);
 });
+test("impossible building auto skip logs once and is undone with the action that opened it",()=>{
+    const s=coreFixture();
+    s.market.removedTileIds.push("mine");
+    s.market.numberedDepots[0].slots[0].tileId=null;
+    cell(s,"church",1,0,tile("church","building","church"));
+    s.players[0].storage[0]="church";
+    const action:GameAction={type:"use-die",playerId:"p1",dieId:"p1:a",adjustment:{steps:[],workersSpent:0},intent:{kind:"place-tile",tileId:"church",cellId:"church"}};
+    const placed=act(s,action),auto=automaticBuildingAction(placed);
+    assert.equal(auto?.optionId,"skip");
+    assert.ok(auto);
+    const after=act(placed,auto),record=createActionLog(placed,after,auto,"",true);
+    assert.match(readActionLog(record).text,/교회.*자동 건너뜀/);
+    assert.equal(automaticBuildingAction(after),null);
+    const h=recordTurnAction(beginHistory(s,[],true),s,placed,action,[],["배치"]);
+    const history=recordTurnAction(h,placed,after,auto,["배치"],[record,"배치"],true);
+    assert.equal(history.past.length,1);
+    const undo=undoTurn(history,after,"action");
+    assert.deepEqual(undo?.snapshot,{game:s,logs:[]});
+});
+test("pending buildings, a nested extra placement and fixed rewards each restore their correct checkpoint",()=>{
+    const s=coreFixture();
+    cell(s,"c",1,0,tile("c","castle"));
+    cell(s,"hall",2,0,tile("hall","building","town-hall"),false,4);
+    cell(s,"bank",3,0,tile("bank","building","bank"),false,6);
+    s.players[0].storage=["c","hall","bank"];
+    const a:GameAction={type:"use-die",playerId:"p1",dieId:"p1:a",adjustment:{steps:[],workersSpent:0},intent:{kind:"place-tile",tileId:"c",cellId:"c"}};
+    const placement=(g:GameState,id:string):GameAction=>({type:"resolve-choice",playerId:"p1",choiceId:g.turn.pendingChoice!.id,optionId:g.turn.pendingChoice!.options.find(o=>(o.payload as {intent?:{tileId?:string}}|null)?.intent?.tileId===id)!.id});
+    const castle=act(s,a),b=placement(castle,"hall"),hall=act(castle,b),c=placement(hall,"bank"),bank=act(hall,c);
+    assert.equal(bank.players[0].silver,s.players[0].silver+2);
+    let history=beginHistory(s,[],true);
+    const states=[s,castle,hall,bank],actions=[a,b,c],logs=[[],["castle"],["hall","castle"],["bank","hall","castle"]];
+    actions.forEach((action,i)=>{history=recordTurnAction(history,states[i],states[i+1],action,logs[i],logs[i+1]);});
+    for(let i=2;i>=0;i--){
+        const undo=undoTurn(history,states[i+1],"action");
+        assert.deepEqual(undo?.snapshot,{game:states[i],logs:logs[i]});
+        assert.ok(undo);
+        history=undo.history;
+    }
+});
 test("an initially empty town hall window allows buying then placing a black tile", () => {
     const s = coreFixture();
     cell(s, "hall", 1, 0, tile("hall", "building", "town-hall"));
@@ -106,6 +148,7 @@ test("an initially empty town hall window allows buying then placing a black til
     s.players[0].storage[0] = "hall";
     const placed = place(s, "hall", "hall");
     assert.deepEqual(placed.turn.pendingChoice!.options.map(o => o.id), ["skip"]);
+    assert.equal(automaticBuildingAction(placed),null);
     const bought = act(placed, { type: "buy-black-tile", playerId: "p1", tileId: "black", storageSlot: 0 });
     assert.ok(bought.turn.pendingChoice!.options.length > 1);
     const next = choose(bought, i => i.kind === "place-tile" && i.tileId === "black");

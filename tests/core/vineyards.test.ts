@@ -5,7 +5,9 @@ import {mkdirSync,writeFileSync} from "node:fs";
 import {mount,placed} from "../fixtures/shields";
 import {createShieldLayout,setShieldLayout,shieldLayout} from "../../src/game/shields";
 import {settleShieldState} from "../../src/game/core/shield-effects";
-import {vineFixture,layeredVineFixture,blackVineFixture} from "../fixtures/vineyards";
+import {vineFixture,layeredVineFixture,blackVineFixture,vineBenefitStart} from "../fixtures/vineyards";
+import {moveTile} from "../fixtures/custom-rules";
+import {areAxialNeighbors} from "../../src/game/boards/axial";
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createPracticeSession} from '../../src/game/practice';
@@ -135,8 +137,37 @@ test('V12 free acquisition permits documented normal black types only, rejects n
 
 test('a skip-only vineyard placement reward waits when a legal purchase can create a target',()=>{
  let g=reserveFromBag(layeredVineFixture());g=vineStep(g,options(g).find(a=>a.type==='use-die'&&a.intent.kind==='vineyard'&&a.intent.slotId==='V05')!);g=vineStep(g,options(g).find(a=>a.type==='resolve-choice'&&a.optionId==='vine-order:V05:1')!);
- assert.deepEqual(g.turn.pendingChoice!.options.map(o=>o.id),['skip']);assert.equal(automaticAction(g,options(g)),null);
+ assert.deepEqual(g.turn.pendingChoice!.options.map(o=>o.id),['skip','vine-back']);assert.equal(automaticAction(g,options(g)),null);
  const candidate=options(g).filter(a=>a.type==='buy-black-tile').map(a=>applyCoreAction(g,a)).find(r=>r.ok&&r.value.state.turn.pendingChoice!.options.some(o=>(o.payload as {intent?:{kind:string}}|null)?.intent?.kind==='place-tile'));assert.ok(candidate?.ok);if(candidate.ok){assert.ok(candidate.value.state.turn.pendingChoice!.options.length>1);assert.deepEqual(saved(candidate.value.state),candidate.value.state);}
+});
+test('a blocked warehouse stays available if the other vineyard reward can place a ship and collect goods',()=>{
+ let g=vineBenefitStart();
+ const cells=g.players[0].duchy.cells;
+ const adjacentShip=cells.find(c=>!c.tileId&&c.terrain==='ship'&&cells.some(n=>n.tileId&&areAxialNeighbors(c.coord,n.coord)));
+ if(!adjacentShip){
+  const ship=cells.find(c=>!c.tileId&&c.terrain==='ship')!;
+  const neighbor=cells.find(c=>!c.tileId&&c.id!==ship.id&&areAxialNeighbors(c.coord,ship.coord))!;
+  g=moveTile(g,t=>t.type===neighbor.terrain,neighbor.id).game;
+ }
+ const stored=moveTile(g,t=>t.type==='ship',undefined,0,2);
+ const goods=stored.game.players[0].goods.flatMap(stack=>stack.tiles);
+ assert.ok(goods.length>0);
+ g={...stored.game,players:stored.game.players.map((p,i)=>i?p:{...p,goods:[]}),
+  market:{...stored.game.market,numberedDepots:stored.game.market.numberedDepots.map((d,i)=>i?d:{...d,goods:[...d.goods,...goods]})}};
+ const pick=(g:GameState,id:string)=>options(g).find(a=>a.type==='resolve-choice'&&a.optionId===id)!;
+ const before=vineStep(g,options(g).find(a=>a.type==='use-die'&&a.intent.kind==='vineyard'&&a.intent.slotId==='V05')!);
+ assert.equal(automaticAction(before,options(before)),null);
+ const blocked=vineStep(before,pick(before,'vine-order:V05:0'));
+ assert.deepEqual(blocked.turn.pendingChoice!.options.map(o=>o.id),['skip','vine-back']);
+ assert.equal(automaticAction(blocked,options(blocked)),null);
+ const order=vineStep(blocked,pick(blocked,'vine-back'));
+ const hall=vineStep(order,pick(order,'vine-order:V05:1'));
+ const placement=hall.turn.pendingChoice!.options.find(o=>(o.payload as {intent?:{tileId:string}}|null)?.intent?.tileId===stored.tileId)!;
+ const ship=vineStep(hall,pick(hall,placement.id));
+ const depot=ship.turn.pendingChoice!.options.find(o=>o.id.startsWith('depot:1:')&&((o.payload as {goodsIds:string[]}).goodsIds.length>0))!;
+ const warehouse=vineStep(ship,pick(ship,depot.id));
+ assert.ok(warehouse.turn.pendingChoice!.options.some(o=>(o.payload as {intent?:{kind:string}}|null)?.intent?.kind==='sell-goods'));
+ assert.deepEqual(saved(warehouse),warehouse);
 });
 test('a single vineyard castle choice waits when a legal purchase can create another action',()=>{
  let g=reserveFromBag(layeredVineFixture());g=vineStep(g,options(g).find(a=>a.type==='use-die'&&a.intent.kind==='vineyard'&&a.intent.slotId==='V06')!);const goods=g.players[0].goods.flatMap(s=>s.tiles),v=g.vineyards!;

@@ -45,14 +45,17 @@ export function customShieldIssue(game:GameState,player:PlayerState,action:Custo
  return destinationIssue(player,{storageSlot:p.storageSlot??-1,discardTileId:p.discardTileId});
 }
 
-export function customShieldActions(game:GameState,player:PlayerState,destinations:readonly {storageSlot:number;discardTileId?:string}[]):GameAction[]{
- if(!game.config.customRules||game.turn.stage!=='player-turn'||game.turn.activePlayerId!==player.id||game.turn.pendingChoice||game.turn.pendingEffects.length)return [];
+export function customShieldActions(game:GameState,player:PlayerState,destinations:readonly {storageSlot:number;discardTileId?:string}[],rivalOnly=false):GameAction[]{
+ if(!game.config.customRules||game.turn.stage!=='player-turn'||game.turn.activePlayerId!==player.id)return [];
+ const pending=!!game.turn.pendingChoice||game.turn.pendingEffects.length>0;
+ if(pending&&!rivalOnly)return [];
  const action=(command:string,payload:JsonValue):CustomAction=>({type:'extension',extensionId:'shields',command,playerId:player.id,payload});
+ const transfers=hasShield(game,player.id,21)&&!purchaseBlocked(game,player.id)&&player.silver>=2
+  ?game.players.filter(p=>p.id!==player.id).flatMap(p=>p.storage.flatMap(tileId=>tileId?destinations.map(to=>action('buy-rival-tile',{ownerId:p.id,tileId,...to})):[])):[];
+ if(rivalOnly)return transfers;
  const r=game.tileReservations?.[player.id];
  const reserved=hasShield(game,player.id,20)?r?.tileId?[action('cancel-reservation',null)]:r?[]:
   sharedSupplyIds(game).filter(id=>mayTakeSupply(game,player.id,id)).map(tileId=>action('reserve-tile',{tileId})):[];
- const transfers=hasShield(game,player.id,21)&&!purchaseBlocked(game,player.id)&&player.silver>=2
-  ?game.players.filter(p=>p.id!==player.id).flatMap(p=>p.storage.flatMap(tileId=>tileId?destinations.map(to=>action('buy-rival-tile',{ownerId:p.id,tileId,...to})):[])):[];
  const discards=player.storage.filter((id):id is string=>!!id).concat((player.vineyardReserve??[]).map(r=>r.tileId));
  return [...reserved,...transfers,...discards.map(tileId=>action('discard-storage',{tileId}))];
 }

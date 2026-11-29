@@ -3,7 +3,9 @@ import {monasteryNumbers} from '../game/core/state';
 import {PLAYER_COLORS,isPlayerColor,playerColorKey} from "../game/player-colors";
 import {roomChanged} from "./room-events";
 import {serverRelease} from "./release";
-import {automaticAction,boardTarget,phaseAdvanceAction,type BoardTarget} from "../game/direct-actions";
+import {automaticAction,boardTarget,isAutomaticEffect,phaseAdvanceAction,type BoardTarget} from "../game/direct-actions";
+import {automaticBuildingAction} from "../game/core/engine";
+import {isVineNavigation} from "../game/core/vineyard-effects";
 import {isCastleAction} from "../game/castle-actions";
 import {actionGuidance} from "../game/action-guidance";
 import {actionLabel,createActionLog} from "../game/action-log";
@@ -242,12 +244,20 @@ export class RoomStore {
     const next=applyCoreAction(room.game,action as GameAction);
     if(!next.ok)throw new RoomError(400,"차례·주사위·자원·선택 조건을 확인하세요.");
     const fortress=next.value.state.scoreLedger[player.id].filter(e=>e.id.startsWith("fortress:")&&!room.game.scoreLedger[player.id].some(old=>old.id===e.id)).map(e=>`${e.source.section} +${e.points}점`).join(" · ");
-    room.logs=[createActionLog(before,next.value.state,action as GameAction,fortress),...room.logs].slice(0,60);
+    const automatic=isAutomaticEffect(before,action as GameAction);
+    if(!isVineNavigation(before,next.value.state,action as GameAction))room.logs=[createActionLog(before,next.value.state,action as GameAction,fortress,automatic),...room.logs].slice(0,60);
     room.game=next.value.state;
     if(before.random.cursor!==room.game.random.cursor){room.history=beginHistory(room.game,room.logs);room.undoBarrier="새 무작위 결과가 공개된 행동 이전으로는 되돌릴 수 없습니다.";}
-    else {room.history=recordTurnAction(room.history??beginHistory(before,previousLogs),before,room.game,action as GameAction,previousLogs,room.logs);if(room.history.start)delete room.undoBarrier;}
+    else {room.history=recordTurnAction(room.history??beginHistory(before,previousLogs),before,room.game,action as GameAction,previousLogs,room.logs,automatic);if(room.history.start)delete room.undoBarrier;}
     // Dice become public before the first player's undo checkpoint is established.
     if(turnKey(before)!==turnKey(room.game)){room.history=beginHistory(room.game,room.logs,true);delete room.undoBarrier;}
+    // Dead optional effects settle in the same save and create no undo checkpoint.
+    for(let skipped=automaticBuildingAction(room.game);skipped;skipped=automaticBuildingAction(room.game)){
+      const settled=applyCoreAction(room.game,skipped);
+      if(!settled.ok)break;
+      if(!isVineNavigation(room.game,settled.value.state,skipped))room.logs=[createActionLog(room.game,settled.value.state,skipped,"",true),...room.logs].slice(0,60);
+      room.game=settled.value.state;
+    }
     // Settle in the same room write, even when the next track leader is offline.
     const advance=phaseAdvanceAction(room.game);
     if(advance){

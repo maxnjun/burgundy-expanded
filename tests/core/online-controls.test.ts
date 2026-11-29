@@ -9,6 +9,7 @@ import {setup} from "../fixtures/shields";
 import {vineFixture} from "../fixtures/vineyards";
 import {directActions,directShieldActions} from "../../src/game/direct-actions";
 import type {GameState,GameAction} from "../../src/game/types";
+import {reopenVineOrder} from "../../src/game/core/vineyard-effects";
 
 const withoutRevision=(game:Record<string,unknown>)=>({...game,revision:0});
 async function fixture(setup=false){const directory=await mkdtemp(join(tmpdir(),"burgundy-controls-")),store=new RoomStore(directory),a=await store.create("A",true,true,null,true,true,true,[],setup),b=await store.joinRoom(a.id,"B"),path=join(directory,a.id+".json");return {directory,store,a,b,path,raw:async()=>JSON.parse(await readFile(path,"utf8"))};}
@@ -57,9 +58,18 @@ for(const kind of ["shield","vineyard","sale"] as const)test(`server undo restor
  const stored=await f.raw();stored.game=game;stored.history=beginHistory(game,stored.logs,true);await writeFile(f.path,JSON.stringify(stored));const before=await f.raw();
  const action:GameAction=kind==="shield"?directShieldActions(game,"seat-1",(game.extensionStates.shields as unknown as {slots:{id:string}[]}).slots[0].id)[0]:directActions(game,"seat-1").find(a=>a.type==="use-die"&&(kind==="sale"?a.intent.kind==="sell-goods":a.intent.kind==="vineyard"&&a.intent.command==="place"))!;
  assert.ok(action);let view=await f.store.act(f.a.id,f.a.token,game.revision,action),guard=0;
+ const checkpoints=[before.game];
  while(view.actions.some(a=>a.action.type==="resolve-choice")){
-  assert.ok(++guard<30);const a=view.actions.find(a=>a.action.type==="resolve-choice"&&a.action.optionId==="skip")??view.actions.find(a=>a.action.type==="resolve-choice")!;view=await f.store.act(f.a.id,f.a.token,view.revision,a.action);
+  assert.ok(++guard<30);const a=view.actions.find(a=>a.action.type==="resolve-choice"&&a.action.optionId==="skip")??view.actions.find(a=>a.action.type==="resolve-choice")!;
+  const pending=(await f.raw()).game as GameState;
+  const automatic=view.automaticChoice;
+  if(a.action.type==="resolve-choice"&&!a.action.optionId.startsWith("vine-order:")&&!(automatic?.type==="resolve-choice"&&automatic.optionId===a.action.optionId))checkpoints.push(reopenVineOrder(pending)??pending);
+  view=await f.store.act(f.a.id,f.a.token,view.revision,a.action);
  }
- view=await new RoomStore(f.directory).act(f.a.id,f.a.token,view.revision,{type:"undo-action",playerId:"seat-1"});
- assert.deepEqual(withoutRevision((await f.raw()).game),withoutRevision(before.game));assert.ok(view.revision>game.revision);
+ const restarted=new RoomStore(f.directory);
+ if(kind==="vineyard")assert.ok(checkpoints.length>1);
+ for(const expected of checkpoints.reverse()){
+  view=await restarted.act(f.a.id,f.a.token,view.revision,{type:"undo-action",playerId:"seat-1"});
+  assert.deepEqual(withoutRevision((await f.raw()).game),withoutRevision(expected));assert.ok(view.revision>game.revision);
+ }
 });

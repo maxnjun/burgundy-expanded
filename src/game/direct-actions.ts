@@ -1,4 +1,4 @@
-import { listCoreActionOptions, validateCoreAction } from "./core/engine";
+import { automaticBuildingAction, listCoreActionOptions, validateCoreAction } from "./core/engine";
 import { orderedPlayers } from "./core/state";
 import { shieldLayout, shieldWorkerSteps, shieldWorkerCost, type ShieldAcquireAction } from "./shields";
 import type { ActionIntent, GameAction, GameState,TileType } from "./types";
@@ -59,7 +59,12 @@ export function phaseAdvanceAction(game:GameState):Extract<GameAction,{type:"adv
 
 /** Human turns and dice rolls wait for input; fixed rewards and phase settlement are automatic. */
 export function automaticAction(game:GameState,actions:readonly GameAction[]):GameAction|null{
- const reward=automaticVineReward(game,actions);if(reward)return actions.find(a=>a.type==='resolve-choice'&&a.choiceId===reward.choiceId&&a.optionId===reward.optionId)??null;
+ const reward=automaticBuildingAction(game)??automaticVineReward(game,actions);if(reward)return actions.find(a=>a.type==='resolve-choice'&&a.choiceId===reward.choiceId&&a.optionId===reward.optionId)??null;
  const advance=phaseAdvanceAction(game);
  return advance?actions.find(a=>a.type==="advance-phase"&&a.playerId===advance.playerId)??null:null;
+}
+export function isAutomaticEffect(game:GameState,action:GameAction):boolean {
+ if(action.type!=="resolve-choice")return false;
+ const automatic=automaticAction(game,directActions(game,action.playerId));
+ return automatic?.type==="resolve-choice"&&automatic.choiceId===action.choiceId&&automatic.optionId===action.optionId;
 }

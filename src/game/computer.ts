@@ -10,6 +10,8 @@ import { shieldChoiceValue, shieldExtensionValue } from "./computer-shields";
 import {customTradeSpaces} from "./custom-trade-routes";
 import { resolvePlacement } from "./core/placement";
 import {previewRecolor,type RecolorTarget} from './core/territory';
+import {applyCoreAction,automaticBuildingAction} from './core/engine';
+import {VINE_BACK} from './core/vineyard-effects';
 
 /** A project heuristic opponent, NOT the official Chateauma or solo rules.
  * Reads public board/market/player information only: no future pool, seed or RNG cursor.
@@ -22,6 +24,8 @@ export function chooseComputerAction(state: GameState, playerId = state.turn.act
   const player = state.players.find(p => p.id === playerId)!;
   const choices = options.value.actions;
   if (!choices.length) return { ok: false, issues: [{ code: "illegal-action", message: "No legal computer action in this state" }] };
+  const automatic=automaticBuildingAction(state);
+  if(automatic&&automatic.playerId===playerId)return {ok:true,value:automatic};
   const value = (action: GameAction): number => {
     if(action.type==="place-starting-castle")return action.cellId===player.duchy.startingCastleCellId?11000:10000;
     if (action.type === "roll-round" || action.type === "advance-phase") return 10000;
@@ -46,6 +50,12 @@ export function chooseComputerAction(state: GameState, playerId = state.turn.act
     }
     if(action.type==="extension"&&action.extensionId==="vineyards")return (action.payload as unknown as VineIntent).discardIds?.length?-180:16;
     if (action.type === "resolve-choice") {
+      if(action.optionId===VINE_BACK)return -1000;
+      if(action.optionId.startsWith("vine-order:")){
+        const next=applyCoreAction(state,action);
+        const usable=next.ok&&next.value.state.turn.pendingChoice?.options.some(o=>o.id!=="skip"&&o.id!==VINE_BACK);
+        return usable?45:0;
+      }
       if(action.optionId.startsWith("vine-token:")&&state.vineyards){const v=state.vineyards,g=action.optionId.slice(11) as typeof GRAPES[number],own=v.players[player.id];return 10+vineScore({...v,players:{...v.players,[player.id]:{...own,tokens:[...own.tokens,g]}}},player.id)-vineScore(v,player.id)+own.placed.reduce((n,p)=>n+VINE_TILES[p.tileId].filter(x=>x===g).length,0)*.1;}
       const special=shieldChoiceValue(state,player,action.optionId);if(special!==null)return special;
       const payload = state.turn.pendingChoice?.options.find(o => o.id === action.optionId)?.payload as { intent?: ActionIntent; adjustment?: { workersSpent: number }; goodsIds?: string[] } | null;

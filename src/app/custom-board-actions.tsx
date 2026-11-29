@@ -10,6 +10,7 @@ import {VineTile} from './vineyard-board';
 type Option={action:GameAction;target:BoardTarget;label?:string};
 type Extension=Extract<GameAction,{type:'extension'}>;
 type TileOption={tileId:string;ownerId?:string;storageSlot?:number;discardTileId?:string};
+export type CustomActionPick={revision:number;kind:'rival'|'discard'|'goods';id:string};
 const command=(a:GameAction)=>a.type==='extension'?a.command:'';
 const sizes=(items:readonly number[])=>items.length?items.map(n=>`${n}칸`).join(' + '):'0칸';
 export const isCustomBoardAction=({action,target}:Option)=>!!(target.recolor||target.goodsDiscardType||target.storageDiscardId||
@@ -26,12 +27,13 @@ function optionTile(option:Option):TileOption{
  const a=option.action;
  return a.type==='extension'?(a as Extension).payload as TileOption:{tileId:option.target.storageDiscardId??''};
 }
-export function CustomBoardActions({options,players,tiles,actor,revision,onAction,reserveMode,onReserve,tileName,cellId,onCell,recolorMode,onRecolor}:{
+export function CustomBoardActions({options,players,tiles,actor,revision,onAction,reserveMode,onReserve,tileName,cellId,onCell,recolorMode,onRecolor,pick,onPick}:{
  options:readonly Option[];players:readonly PlayerState[];tiles:Readonly<Record<string,Tile>>;actor:PlayerState;revision:number;
  onAction:(a:GameAction)=>void;reserveMode:boolean;onReserve:(open:boolean)=>void;tileName:(id:string)=>string;cellId:string;onCell:(id:string)=>void;
  recolorMode:boolean;onRecolor:(open:boolean)=>void;
+ pick:CustomActionPick|null;onPick:(value:CustomActionPick|null)=>void;
 }){
- const [terrain,setTerrain]=useState(''),[pick,setPick]=useState<{revision:number;kind:string;id:string}|null>(null);
+ const [terrain,setTerrain]=useState('');
  const recolors=options.filter(o=>o.target.recolor);
  const reservable=options.some(o=>command(o.action)==='reserve-tile'),cancel=options.find(o=>command(o.action)==='cancel-reservation');
  const rivals=options.filter(o=>command(o.action)==='buy-rival-tile');
@@ -45,11 +47,11 @@ export function CustomBoardActions({options,players,tiles,actor,revision,onActio
  const preview=recolor?.target.recolor;
  const art=(id:string)=>tiles[id]?<span className="tile illustrated-tile"><TileArt tile={tiles[id]}/></span>:<VineTile id={id}/>;
  const ownName=(id:string)=>tiles[id]?tileName(id):`포도 ${id}`;
- const choose=(kind:string,id:string)=>setPick({revision,kind,id});
+ const choose=(kind:CustomActionPick['kind'],id:string)=>onPick({revision,kind,id});
  const currentRivals=selected?.kind==='rival'?rivals.filter(o=>optionTile(o).tileId===selected.id):[];
  const selectedDiscard=selected?.kind==='discard'?discard.find(o=>optionTile(o).tileId===selected.id):undefined;
  const selectedGoods=selected?.kind==='goods'?goods.find(o=>String(o.target.goodsDiscardType)===selected.id):undefined;
- const finish=(option:Option)=>{onAction(option.action);setPick(null);setTerrain('');onCell('');onRecolor(false);};
+ const finish=(option:Option)=>{onAction(option.action);onPick(null);setTerrain('');onCell('');onRecolor(false);};
  return <section className="panel custom-board-actions" aria-label="신규 방패와 수도원 행동" data-tile-help-touch-browse={false}>
   {reservable&&<button aria-pressed={reserveMode} onClick={()=>onReserve(!reserveMode)}>{reserveMode?'찜 선택 취소':'방패 20번 · 공용 타일 찜'}</button>}
   {reserveMode&&reservable&&<p role="status">공용보드에서 찜할 번호 타일 또는 검은 타일을 선택하세요.</p>}
@@ -79,16 +81,16 @@ export function CustomBoardActions({options,players,tiles,actor,revision,onActio
     <div className="custom-tile-options">{currentRivals.filter((o,i)=>optionTile(o).discardTileId||i===0).map(o=>{
      const id=optionTile(o).discardTileId;
      return <button key={optionTile(o).storageSlot} onClick={()=>finish(o)}>{id&&art(id)}{id?`${ownName(id)} 폐기 후 구매`:'구매 확정'}</button>;
-    })}<button onClick={()=>setPick(null)}>취소</button></div>
+    })}<button onClick={()=>onPick(null)}>취소</button></div>
    </div>}
   </details>}
   {!!discard.length&&<details open={forced||undefined}><summary>{forced?'보관 한도 초과 · 폐기할 타일 선택':'보관 타일 폐기'}</summary>
    <div className="custom-tile-options">{discard.map(o=>{const id=optionTile(o).tileId;return <button key={id} aria-label={`${ownName(id)} 폐기 후보`} aria-pressed={selectedDiscard===o} onClick={()=>choose('discard',id)}>{art(id)}</button>;})}</div>
-   {selectedDiscard&&<div><button onClick={()=>finish(selectedDiscard)}>타일 폐기 확정</button><button onClick={()=>setPick(null)}>취소</button></div>}
+   {selectedDiscard&&<div><button onClick={()=>finish(selectedDiscard)}>타일 폐기 확정</button><button onClick={()=>onPick(null)}>취소</button></div>}
   </details>}
   {!!goods.length&&<fieldset><legend>방패 23번 해제 · 폐기할 상품 종류 선택</legend>
    <div className="custom-tile-options">{goods.map(o=>{const type=o.target.goodsDiscardType!;return <button key={type} aria-label={`${type}번 상품 폐기 후보`} aria-pressed={selectedGoods===o} onClick={()=>choose('goods',String(type))}><GoodsArt value={type}/>{actor.goods.find(g=>g.type===type)?.tiles.length}개</button>;})}</div>
-   {selectedGoods&&<div><button onClick={()=>finish(selectedGoods)}>상품 폐기 확정</button><button onClick={()=>setPick(null)}>취소</button></div>}
+   {selectedGoods&&<div><button onClick={()=>finish(selectedGoods)}>상품 폐기 확정</button><button onClick={()=>onPick(null)}>취소</button></div>}
   </fieldset>}
  </section>;
 }

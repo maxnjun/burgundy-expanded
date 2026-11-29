@@ -26,6 +26,9 @@ for(const ordinaryFirst of [false,true])test(`castle takes supply and chained sh
  if(ordinaryFirst)await page.getByRole('button',{name:/^행동 주사위 1 눈/}).click();
  await page.getByRole('button',{name:/^규칙A 개인 보관 1 /}).click();await expect(page.getByLabel('현재 행동 안내',{exact:true})).toHaveText('타일을 배치할 영지를 선택하세요.');await page.getByRole('button',{name:new RegExp(`^규칙A ${intent.cellId} `)}).click();await expect(page.getByLabel('현재 행동 안내',{exact:true})).toHaveText('공용보드에서 상품 보관함을 선택하세요.');
  await page.locator('[data-goods-space="1"]').click();await expect.poll(async()=>(await current(page)).turn.pendingChoice).toEqual(ordinaryFirst?expect.objectContaining({playerId:'seat-1'}):null);expect((await current(page)).dice.players['seat-1'][0].used).toBe(ordinaryFirst);
+ await page.getByRole('button',{name:'이전 행동으로',exact:true}).click();
+ await expect.poll(async()=>(await current(page)).turn.pendingChoice?.source.section).toBe('Ship goods');
+ expect((await current(page)).players[0].duchy.cells.find(c=>c.id===intent.cellId)?.tileId).toBe(intent.tileId);
  await page.getByRole('button',{name:'이전 행동으로',exact:true}).click();await expect.poll(()=>current(page)).toEqual(g);await page.locator('[data-depot="1"] .supply-art-tile[aria-disabled="false"]').first().click();await expect.poll(async()=>(await current(page)).players[0].storage.filter(Boolean).length).toBe(2);expect((await current(page)).dice).toEqual(g.dice);await page.screenshot({path:info.outputPath('castle-direct-supply.png'),fullPage:true});
 });
 test('ship rectangle overflow selects whole goods types with exact three-type capacity and undo',async({page},info)=>{

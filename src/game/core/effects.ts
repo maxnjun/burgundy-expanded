@@ -1,5 +1,5 @@
 import {vineIntents,vineValues,keyOccupant} from "../vineyards";
-import {refreshVineChoice,validVineChoice,resolveVineChoice,validVineBenefit} from "./vineyard-effects";
+import {refreshVineChoice,validVineChoice,resolveVineChoice,validVineBenefit,reopenVineOrder,VINE_BACK,vineBenefitOptionsMatch,withVineBack} from "./vineyard-effects";
 import {pendingTradeReward,settleTradeReward} from "../custom-trade-routes";
 import { validShieldChoice, resolveShieldChoice, castleShieldOptions, bonusShieldOptions, resolveCastleShield, type BonusShieldTarget } from "./shield-effects";
 import { rewardShieldWorkerGain } from "../shields";
@@ -16,6 +16,14 @@ const tileName = (state: GameState, id: string): string => {
     return tile.type === "inn" ? "여관" : tile.type === "building" ? buildings[tile.building] : tile.type === "monastery" ? `수도원 ${tile.number}` : tile.type === "livestock" ? `가축 ${tile.count}마리` : tile.type === "castle" ? "성" : tile.type === "mine" ? "광산" : "선박";
 };
 const isKind = (s: unknown): s is Kind => typeof s === "string" && Object.hasOwn(names, s);
+export function blockedBuilding(state:GameState):"town-hall"|"warehouse"|"market"|"church"|"carpenters-workshop"|null {
+    const effect=state.turn.pendingEffects[0],choice=state.turn.pendingChoice;
+    if(!effect||effect.kind!=="tile-benefit"||!choice||choice.options.some(o=>o.id!=="skip"&&o.id!==VINE_BACK))return null;
+    const kind=(effect.payload as {kind?:string})?.kind;
+    return kind==="town-hall"||kind==="warehouse"||kind==="market"||kind==="church"||kind==="carpenters-workshop"?kind:null;
+}
+export const buildingEffectName=(kind:NonNullable<ReturnType<typeof blockedBuilding>>)=>names[kind];
+export const hasTownHallWindow=(state:GameState)=>state.turn.pendingEffects[0]?.kind==="tile-benefit"&&(state.turn.pendingEffects[0].payload as {kind?:string})?.kind==="town-hall";
 export function immediateOptions(state: GameState, player: PlayerState, kind: Kind,tradeReward=false): PendingChoice["options"] {
     if (kind === "white-castle") {
         const white = state.dice.whiteDie;
@@ -94,7 +102,7 @@ export function validImmediateChoice(state: GameState): boolean {
             tileId: unknown;
             tradeSlotId?:string;vineRewardId?:string;
         };
-        if(payload?.vineRewardId)return isKind(payload.kind)&&validVineBenefit(state,effect,payload.kind)&&JSON.stringify(choice.options)===JSON.stringify(immediateOptions(state,player,payload.kind));
+        if(payload?.vineRewardId)return isKind(payload.kind)&&validVineBenefit(state,effect,payload.kind)&&vineBenefitOptionsMatch(state,immediateOptions(state,player,payload.kind));
         if(payload?.tradeSlotId){return isKind(payload.kind)&&effect.id===payload.tradeSlotId&&pendingTradeReward(state,player.id,payload.tradeSlotId)===payload.kind&&JSON.stringify(choice.options)===JSON.stringify(immediateOptions(state,player,payload.kind,true));}
         if (!payload || !isKind(payload.kind) || typeof payload.tileId !== "string" || !player.duchy.cells.some(c => c.tileId === payload.tileId))
             return false;
@@ -133,6 +141,10 @@ export function upgradeBonusShieldChoice(state:GameState):GameState {
 }
 /** Resolving consumes the parent benefit before scheduling a child: no replay, implicit dice or infinite queue. */
 export function resolveTileChoice(state: GameState, optionId: string): GameState {
+    if(optionId===VINE_BACK&&state.turn.pendingChoice?.options.some(o=>o.id===VINE_BACK)){
+        const reopened=reopenVineOrder(state);
+        if(reopened)return reopened;
+    }
     if(validVineChoice(state))return resolveVineChoice(state,optionId);
     if(validShieldChoice(state))return resolveShieldChoice(state,optionId);
     if (validShipChoice(state))
@@ -176,7 +188,7 @@ export function refreshPendingChoice(state: GameState): GameState {
         kind: unknown;
     };
     if (isKind(payload.kind))
-        return { ...state, turn: { ...state.turn, pendingChoice: { ...state.turn.pendingChoice, options: immediateOptions(state, state.players.find(p => p.id === effect.playerId)!, payload.kind,!!(effect.payload as {tradeSlotId?:string})?.tradeSlotId) } } };
+        return withVineBack({ ...state, turn: { ...state.turn, pendingChoice: { ...state.turn.pendingChoice, options: immediateOptions(state, state.players.find(p => p.id === effect.playerId)!, payload.kind,!!(effect.payload as {tradeSlotId?:string})?.tradeSlotId) } } });
     return refreshShipChoice(state);
 }
 /** Rebuild choices from the current board, never from stale stored options. */

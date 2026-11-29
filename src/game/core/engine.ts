@@ -2,7 +2,7 @@ import {purchaseBlocked,numberedPurchaseTile} from '../purchases';
 import {startingCastleCells,placeStartingCastle} from "../starting-castles";
 import {vineIntents,vineTakeIssue,vineValues,executeVine,discardStored} from "../vineyards";
 import {isCastleAction,suspendCastleAction} from "../castle-actions";
-import {resumeVineyards,vineStoreIntents} from "./vineyard-effects";
+import {reopenVineOrder,resumeVineyards,VINE_BACK,vineStoreIntents} from "./vineyard-effects";
 import {intentIssue} from "./intents";
 import { settleShieldState, shieldSpecialIssue, applyShieldSpecial } from "./shield-effects";
 import { acquireShieldPreview, shieldAcquireIssue, rewardShieldWorkerGain, shieldLayout, shieldWorkerSteps, recordLegacyExtraDie, diceShieldStatus, dieChangeShield, DIE_CHANGE_COMMAND, type ShieldAcquireAction } from "../shields";
@@ -12,7 +12,7 @@ import { drawDie } from "./random";
 import { monasteryNumbers, orderedPlayers, validateCoreState } from "./state";
 import { placementIssue } from "./placement";
 import { advancePhase } from "./phases";
-import { prepareTileEffect, resolveTileChoice, validPendingChoice, refreshPendingChoice, resumeCastleAction } from "./effects";
+import { blockedBuilding, hasTownHallWindow, prepareTileEffect, resolveTileChoice, validPendingChoice, refreshPendingChoice, resumeCastleAction } from "./effects";
 import { executeIntent, destinationIssue as tileDestination } from "./intents";
 import { adjustmentValid, planAdjustment } from "./modifiers";
 import {applyRecolor,previewRecolor,recolorTargets,type RecolorTarget} from './territory';
@@ -47,7 +47,10 @@ function actionIssue(state: GameState, action: GameAction, pendingValid?: boolea
   if (state.turn.pendingChoice || state.turn.pendingEffects.length) {
     if (action.type === "resolve-choice" && (state.turn.stage === "player-turn" || (state.turn.stage==="phase-end"&&!!shieldLayout(state)?.rules?.phase)) && action.playerId === state.turn.activePlayerId && (pendingValid??validPendingChoice(state)) &&
       action.choiceId === state.turn.pendingChoice?.id && state.turn.pendingChoice.options.some(o => o.id === action.optionId)) return null;
-    if (!(pendingValid??validPendingChoice(state)) || (action.type !== "buy-black-tile" && action.type !== "use-monastery-six" && !(action.type==="extension"&&action.extensionId==="vineyards"&&action.command==="buy"))) return failure("unresolved-rule", "Resolve the pending tile choice first");
+    const compatiblePurchase=action.type==="buy-black-tile"||action.type==="use-monastery-six"
+      ||action.type==="extension"&&(action.extensionId==="vineyards"&&action.command==="buy"
+        ||action.extensionId==="shields"&&action.command==="buy-rival-tile"&&hasTownHallWindow(state));
+    if (!(pendingValid??validPendingChoice(state)) || !compatiblePurchase) return failure("unresolved-rule", "Resolve the pending tile choice first");
   }
   const player = state.players.find(p => p.id === action.playerId);
   if (!player) return failure("illegal-action", "Unknown player");
@@ -173,7 +176,7 @@ export function applyCoreAction(state: GameState, action: GameAction): EngineRes
       draft=structuredClone(applyRecolor(state,player,target)) as Draft;
       payload={actionType:'recolor',...target,pointsReturned:preview.points,pointsDelta:draft.players.find(p=>p.id===player.id)!.victoryPoints-player.victoryPoints};
     } else if(action.type==='extension'&&action.extensionId==='shields'&&customShieldCommands.includes(action.command)){
-      draft=structuredClone(applyCustomShieldAction(draft,player,action)) as Draft;
+      draft=structuredClone(refreshPendingChoice(applyCustomShieldAction(draft,player,action))) as Draft;
       payload={actionType:action.command,extensionId:'shields',...action.payload as object};
     } else if (action.type === "extension") {
       draft=structuredClone(action.command==="choose-monastery-target"||dieChangeShield(action.command)||action.command==="use-extra-die"?applyShieldSpecial(draft,action):acquireShieldPreview(draft,action as ShieldAcquireAction)) as Draft;
@@ -260,6 +263,78 @@ export interface CoreActionOptions {
   readonly unsupported: readonly string[];
 }
 
+function tilePurchaseOptions(state:GameState,player:PlayerState):GameAction[]{
+ const playerId=player.id,destinations=storageDestinations(player);
+ const candidates:GameAction[]=vineStoreIntents(state,player).map(intent=>({type:"extension",extensionId:"vineyards",command:"buy",playerId,payload:intent as unknown as JsonValue}));
+ candidates.push(...customShieldActions(state,player,destinations,hasTownHallWindow(state)));
+ for(const tileId of [...state.market.blackDepot,...(state.market.inns?.stack.slice(-1)??[])])if(tileId!==null)
+  for(const dest of destinations)candidates.push({type:"buy-black-tile",playerId,tileId,...dest});
+ for(const depot of state.market.numberedDepots)for(const slot of depot.slots)if(slot.tileId)
+  for(const dest of destinations)candidates.push({type:"use-monastery-six",playerId,depot:depot.number,tileId:slot.tileId,...dest});
+ return candidates;
+}
+
+/** Explore only legal purchases and outstanding reward chains in this choice window. */
+function canEnableBuilding(state:GameState,kind:"town-hall"|"warehouse"):boolean {
+ const choice=state.turn.pendingChoice!,playerId=choice.playerId;
+ const takeStep=(s:GameState,a:GameAction)=>{
+  const result=applyCoreAction(s,a);
+  return result.ok?result.value.state:null;
+ };
+ const asChoice=(s:GameState,optionId:string):GameAction=>({type:"resolve-choice",playerId,choiceId:s.turn.pendingChoice!.id,optionId});
+ function* placementPurchases(s:GameState,mayBuyWorkers=true):Generator<GameState>{
+  const p=s.players.find(p=>p.id===playerId)!;
+  if(purchaseBlocked(s,playerId))return;
+  for(const a of tilePurchaseOptions(s,p)){
+   if(a.type==="extension"&&a.command!=="buy"&&a.command!=="buy-rival-tile"||actionIssue(s,a,true))continue;
+   const next=takeStep(s,a);
+   if(next?.turn.pendingChoice?.id===s.turn.pendingChoice?.id&&next&&!blockedBuilding(next))yield next;
+  }
+  if(!mayBuyWorkers||p.workers>=2||!monasteryNumbers(s,p).includes(6))return;
+  const next=takeStep(s,{type:"buy-workers",playerId});
+  if(next)yield* placementPurchases(next,false);
+ }
+ const canBuyAndPlace=(s:GameState)=>!placementPurchases(s).next().done;
+ if(kind==="town-hall"&&canBuyAndPlace(state))return true;
+ const order=reopenVineOrder(state);
+ if(!order)return false;
+ const reachesUse=(s:GameState):boolean=>{
+  const next=s.turn.pendingChoice;
+  if(!next||next.playerId!==playerId)return false;
+  if(next.id===choice.id)return !blockedBuilding(s)||kind==="town-hall"&&canBuyAndPlace(s);
+  if(next.options.some(o=>{
+   if(o.id===VINE_BACK)return false;
+   const resolved=takeStep(s,asChoice(s,o.id));
+   return !!resolved&&reachesUse(resolved);
+  }))return true;
+  if(blockedBuilding(s)==="town-hall")for(const bought of placementPurchases(s))if(reachesUse(bought))return true;
+  return false;
+ };
+ return order.turn.pendingChoice!.options.some(o=>{
+  const next=takeStep(order,asChoice(order,o.id));
+  return !!next&&next.turn.pendingChoice?.id!==choice.id&&reachesUse(next);
+ });
+}
+
+export function automaticBuildingAction(state:GameState):Extract<GameAction,{type:"resolve-choice"}>|null {
+ const choice=state.turn.pendingChoice;
+ const order=(state.turn.pendingEffects[0]?.payload as {vineChoice?:string})?.vineChoice==="order";
+ if(!choice||state.status!=="playing"||(!order&&!blockedBuilding(state))||!validPendingChoice(state))return null;
+ const deadEnd=(s:GameState)=>{
+  const kind=blockedBuilding(s);
+  return !!kind&&((kind!=="town-hall"&&kind!=="warehouse")||!canEnableBuilding(s,kind));
+ };
+ const action=(optionId:string):Extract<GameAction,{type:"resolve-choice"}>=>({type:"resolve-choice",playerId:choice.playerId,choiceId:choice.id,optionId});
+ if(deadEnd(state)&&choice.options.some(o=>o.id==="skip"))return action("skip");
+ if(order){
+  for(const o of choice.options){
+   const candidate=action(o.id),selected=applyCoreAction(state,candidate);
+   if(selected.ok&&deadEnd(selected.value.state))return candidate;
+  }
+ }
+ return null;
+}
+
 /** Supported representatives with shortest worker paths; each returned action passes validation. */
 export function listCoreActionOptions(state: GameState, playerId: string): EngineResult<CoreActionOptions> {
   const valid = validateCoreState(state);
@@ -283,11 +358,8 @@ export function listCoreActionOptions(state: GameState, playerId: string): Engin
         candidates.push({type:"extension",extensionId:"shields",command:"acquire",playerId,payload:{slotId:slot.id,castleCellId:cell.id,steps:pair.map(d=>shieldWorkerSteps(d.value,slot.depot)),...(dice.length===3?{dieIds:pair.map(d=>d.id)}:{}),replaceShieldNumber:layout.mounted.find(m=>m.playerId===playerId&&m.cellId===cell.id)?.shieldNumber??null}});
     }
   }
-  for(const intent of vineStoreIntents(state,player))candidates.push({type:"extension",extensionId:"vineyards",command:"buy",playerId,payload:intent as unknown as JsonValue});
   const destinations = storageDestinations(player);
-  candidates.push(...customShieldActions(state,player,destinations));
-  for (const tileId of [...state.market.blackDepot,...(state.market.inns?.stack.slice(-1)??[])]) if (tileId !== null) for (const dest of destinations) candidates.push({ type: "buy-black-tile", playerId, tileId, ...dest });
-  for (const depot of state.market.numberedDepots) for (const slot of depot.slots) if (slot.tileId) for (const dest of destinations) candidates.push({type:"use-monastery-six",playerId,depot:depot.number,tileId:slot.tileId,...dest});
+  candidates.push(...tilePurchaseOptions(state,player));
   for (const die of state.dice.players[playerId]) for (let value = 1; value <= 6; value++) {
     const clockwise = (value - die.value + 6) % 6;
     const steps: (1 | -1)[] = clockwise <= 3 ? Array(clockwise).fill(1) : Array(6 - clockwise).fill(-1);

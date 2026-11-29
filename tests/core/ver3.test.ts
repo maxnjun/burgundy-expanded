@@ -44,7 +44,7 @@ for(const kind of ['castle','white-castle','vine'] as const)test(`Ver3 ${kind} r
  assert.equal(n.random.cursor,g.random.cursor);assert.deepEqual(roundtrip(n),n);assert.equal(applyCoreAction(n,a).ok,false);
  const payload=JSON.parse(a.type==='resolve-choice'?a.optionId.slice('bonus-shield:'.length):'{}');payload.dieId=g.dice.players['seat-1'][0].id;
  assert.equal(applyCoreAction(g,{...a,optionId:'bonus-shield:'+JSON.stringify(payload)} as typeof a).ok,false);
- const start=beginHistory(g,[],true),history=recordTurnAction(kind==='castle'?start:{...start,past:[{game:g,logs:[]}]},g,n,a,[],[]),restored=undoTurn(history,n,'action');assert.equal(history.past.length,1);assert.deepEqual(restored!.snapshot.game,g);
+ const start=beginHistory(g,[],true),history=recordTurnAction(start,g,n,a,[],[]),restored=undoTurn(history,n,'action');assert.equal(history.past.length,1);assert.deepEqual(restored!.snapshot.game,g);
  const legacy={...g,turn:{...g.turn,pendingChoice:{...g.turn.pendingChoice!,options:g.turn.pendingChoice!.options.filter(o=>!o.id.startsWith('bonus-shield:'))}}};assert.deepEqual(upgradeBonusShieldChoice(legacy),g);assert.deepEqual(roundtrip(legacy),g);
  const malformed={...legacy,turn:{...legacy.turn,pendingChoice:{...legacy.turn.pendingChoice,options:legacy.turn.pendingChoice.options.slice(1)}}};assert.equal(upgradeBonusShieldChoice(malformed),malformed);assert.throws(()=>roundtrip(malformed));
  const log=readActionLog(createActionLog(g,n,a));assert.equal(log.dice.length,2);assert.equal(log.dice[0].source,kind==='white-castle'?'white':'bonus');assert.equal(log.dice[1].source,'player');assert.equal(log.dice[0].value,log.dice[1].value);

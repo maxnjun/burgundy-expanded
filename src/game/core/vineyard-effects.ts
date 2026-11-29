@@ -20,6 +20,34 @@ function blackOptions(s:GameState,p:PlayerState):PendingChoice['options']{
  return [...options,{id:'skip',label:'효과 사용하지 않기',payload:null}];
 }
 function orderOptions(s:GameState,pid:string,slotId:string):PendingChoice['options']{const x=s.vineyards!.players[pid].placed.find(x=>x.slotId===slotId)!,slot=VINE_SLOTS.find(x=>x.id===slotId)!;return [0,1].filter(i=>!x.used.includes(i)).map(index=>({id:`vine-order:${slotId}:${index}`,label:`${VINE_BONUS_NAMES[slot.cells[index].bonus]} 먼저/다음 처리`,payload:{index}}));}
+export const VINE_BACK = 'vine-back';
+const backOption = {id:VINE_BACK,label:'다른 포도밭 효과 선택',payload:null};
+
+/** The first selected benefit is provisional until its target is confirmed. */
+export function reopenVineOrder(s:GameState):GameState|null {
+ const v=s.vineyards,top=v?.stack.at(-1),choice=s.turn.pendingChoice;
+ if(!v||!top||top.active===null||choice?.id!==`vine-benefit:${top.playerId}:${top.slotId}:${top.active}`
+   ||choice.playerId!==top.playerId||s.turn.activePlayerId!==top.playerId)return null;
+ const player=v.players[top.playerId],placed=player.placed.find(p=>p.slotId===top.slotId);
+ if(placed?.used.length!==1||placed.used[0]!==top.active)return null;
+ const next:GameState={...s,vineyards:{...v,stack:[...v.stack.slice(0,-1),{...top,active:null}],players:{...v.players,[top.playerId]:{...player,placed:player.placed.map(p=>p===placed?{...p,used:[]}:p)}}}};
+ return wrap(next,`vine-order:${top.playerId}:${top.slotId}:0`,top.playerId,{vineChoice:'order',slotId:top.slotId},orderOptions(next,top.playerId,top.slotId));
+}
+
+export function vineBenefitOptionsMatch(s:GameState,options:PendingChoice['options']):boolean {
+ const actual=JSON.stringify(s.turn.pendingChoice?.options);
+ return actual===JSON.stringify(options)||!!reopenVineOrder(s)&&actual===JSON.stringify([...options,backOption]);
+}
+
+export function withVineBack(s:GameState):GameState {
+ const choice=s.turn.pendingChoice;
+ return choice&&reopenVineOrder(s)?{...s,turn:{...s.turn,pendingChoice:{...choice,options:[...choice.options,backOption]}}}:s;
+}
+
+export function isVineNavigation(before:GameState,after:GameState,action:GameAction):boolean {
+ return action.type==='resolve-choice'&&(action.optionId===VINE_BACK
+   ||action.optionId.startsWith('vine-order:')&&reopenVineOrder(after)?.turn.pendingChoice?.id===before.turn.pendingChoice?.id);
+}
 function tokenOptions(s:GameState):PendingChoice['options']{return GRAPES.filter(g=>s.vineyards!.pool[g]>0).map(grape=>({id:`vine-token:${grape}`,label:`${GRAPE_NAMES[grape]} 포도 점수 토큰`,payload:{grape}}));}
 export function resumeVineyards(s:GameState):GameState {
  if(!s.vineyards||s.turn.pendingChoice||s.turn.pendingEffects.length)return s;
@@ -51,7 +79,7 @@ export function validVineChoice(s:GameState):boolean {
  else if(payload?.vineChoice==='black-get'&&validVineBenefit(s,e,'black-get'))opts=blackOptions(s,p);
  else if(payload?.vineChoice==='vine-get'&&validVineBenefit(s,e,'vine-get'))opts=[...vineIntents(s,p).filter(i=>i.command==='take').map(intent=>({id:JSON.stringify(intent),label:`포도 공급대 ${intent.tileId} 획득`,payload:{intent} as unknown as JsonValue})),{id:'skip',label:'효과 사용하지 않기',payload:null}];
  else return false;
- return JSON.stringify(opts)===JSON.stringify(c.options);
+ return vineBenefitOptionsMatch(s,opts);
  }catch{return false;}
 }
 export function resolveVineChoice(s:GameState,optionId:string):GameState {
@@ -77,7 +105,7 @@ export function refreshVineChoice(s:GameState):GameState {
  const e=s.turn.pendingEffects[0],c=s.turn.pendingChoice,p=s.players.find(p=>p.id===s.turn.activePlayerId),x=e?.payload as {vineChoice?:string;slotId?:string};
  if(!s.vineyards||!c||!p||!x?.vineChoice)return s;
  const options=x.vineChoice==='order'?orderOptions(s,p.id,x.slotId!):x.vineChoice==='token'?tokenOptions(s):x.vineChoice==='black-get'?blackOptions(s,p):[...vineIntents(s,p).filter(i=>i.command==='take').map(intent=>({id:JSON.stringify(intent),label:`포도 공급대 ${intent.tileId} 획득`,payload:{intent} as unknown as JsonValue})),{id:'skip',label:'효과 사용하지 않기',payload:null}];
- return {...s,turn:{...s.turn,pendingChoice:{...c,options}}};
+ return withVineBack({...s,turn:{...s.turn,pendingChoice:{...c,options}}});
 }
 
 /** Old saves can already be paused before a now-automatic fixed reward. */
@@ -102,7 +130,7 @@ function applyVineBenefit(n:GameState,slotId:string,index:number):GameState {
   if(kind==='bank'||kind==='boarding-house'||kind==='watchtower'){
    const points=kind==='watchtower'?4:0;return rewardShieldWorkerGain({...n,players:n.players.map(x=>x.id===pid?{...x,silver:x.silver+(kind==='bank'?2:0),workers:x.workers+(kind==='boarding-house'?4:0),victoryPoints:x.victoryPoints+points}:x),scoreLedger:points?{...n.scoreLedger,[pid]:[...n.scoreLedger[pid],{id,category:'extension',extensionId:'vineyards',points,source}]}:n.scoreLedger},pid,kind==='boarding-house'?4:0);
   }
-  if(kind==='black-get')return wrap(n,id,pid,{vineChoice:kind},blackOptions(n,p));
-  if(kind==='vine-get')return wrap(n,id,pid,{vineChoice:kind},[...vineIntents(n,p).filter(i=>i.command==='take').map(intent=>({id:JSON.stringify(intent),label:`포도 공급대 ${intent.tileId} 획득`,payload:{intent} as unknown as JsonValue})),{id:'skip',label:'효과 사용하지 않기',payload:null}]);
-  return {...n,turn:{...n.turn,pendingEffects:[{id,playerId:pid,kind:'tile-benefit',source,payload:{kind,vineRewardId:id}}],pendingChoice:{id,playerId:pid,source,options:immediateOptions(n,p,kind)}}};
+ if(kind==='black-get')return withVineBack(wrap(n,id,pid,{vineChoice:kind},blackOptions(n,p)));
+ if(kind==='vine-get')return withVineBack(wrap(n,id,pid,{vineChoice:kind},[...vineIntents(n,p).filter(i=>i.command==='take').map(intent=>({id:JSON.stringify(intent),label:`포도 공급대 ${intent.tileId} 획득`,payload:{intent} as unknown as JsonValue})),{id:'skip',label:'효과 사용하지 않기',payload:null}]));
+ return withVineBack({...n,turn:{...n.turn,pendingEffects:[{id,playerId:pid,kind:'tile-benefit',source,payload:{kind,vineRewardId:id}}],pendingChoice:{id,playerId:pid,source,options:immediateOptions(n,p,kind)}}});
 }

@@ -17,6 +17,7 @@ export function useSupplyPurchase(version:object,onPurchase:(action:GameAction)=
   if(previous?.version===version&&previous.id===id&&now-previous.at<=400){last.current=null;if(actions.length===1){setPending(null);onPurchase(actions[0]);}else setPending({version,id,actions,show:true});return;}
   last.current={version,id,at:now};setPending({version,id,actions,show:false});timer.current=setTimeout(()=>setPending({version,id,actions,show:true}),410);
  }
- const dialog=current?.show?<section role="dialog" aria-label="구매 방법 선택" className="supply-purchase"><strong>구매 방법 선택</strong>{current.actions.map((a,i)=><button key={i} onClick={()=>choose(a)}>{purchaseMethod(a)}</button>)}<button onClick={()=>{last.current=null;setPending(null);}}>취소</button></section>:null;
- return {tap,selected:current?.id??null,dialog};
+ function cancel(){clearTimeout(timer.current);last.current=null;setPending(null);}
+ const dialog=current?.show?<section role="dialog" aria-label="구매 방법 선택" className="supply-purchase"><strong>구매 방법 선택</strong>{current.actions.map((a,i)=><button key={i} onClick={()=>choose(a)}>{purchaseMethod(a)}</button>)}<button onClick={cancel}>취소</button></section>:null;
+ return {tap,cancel,selected:current?.id??null,dialog};
 }
