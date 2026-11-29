@@ -1,10 +1,10 @@
-import type { DieValue, GameAction, GameState, JsonValue } from "./types";
+import type { DieValue, GameAction, GameState, JsonValue, PlayerState } from "./types";
 import { drawDie } from "./core/random";
 
 /** PDF pp.17–18. Versioned legacy preview and active shield state; never silently upgrade previews. */
 export const SHIELD_ABILITIES = [
   "모든 목초지 연결", "다른 플레이어의 일꾼 획득 시 일꾼", "일꾼으로 유지비 지불", "보관 공간 무제한",
-  "선박 배치 시 같은 종류 상품 추가", "선택한 상대 수도원 공유", "새 보너스 타일 점수 두 배", "광산 은화 두 배",
+  "선박 배치 시 같은 종류 상품 추가", "선택한 상대 수도원 공유", "보유 보너스 타일 점수 두 배", "광산 은화 두 배",
   "판매 상품마다 은화", "종료 수도원 점수 두 배", "성 추가 행동으로 방패 획득", "상품 판매 점수 두 배",
   "종료 방패 점수 두 배", "단계 말 번호 공급 타일 직접 배치", "단계 말 검은 공급 타일 직접 배치",
   "자신의 턴 2번당 주사위 하나 자유 변경", "지역을 한 칸 크게 계산", "인접 조건 없이 배치",
@@ -12,6 +12,8 @@ export const SHIELD_ABILITIES = [
   "페이즈당 한 번, 원하는 자기 턴에 행동 주사위 추가", "상품 여섯 종류 보관", "턴당 구매 제한 해제",
 ] as const;
 export const SHIELD_POINTS=[12,12,12,12,12,12,8,8,8,8,8,8,4,4,4,4,4,4,8,8,12,4,12,12] as const;
+export const SHIELD_SEVEN_BONUS_LABEL="7번 방패 · 색상 완성 보너스 추가 승점";
+export const shieldSevenBonusPoints=(player:Pick<PlayerState,"bonuses">)=>player.bonuses.reduce((sum,bonus)=>sum+bonus.points,0);
 export const DIE_CHANGE_COMMAND="change-die";
 export const dieChangeShield=(command:string)=>command===DIE_CHANGE_COMMAND?16:undefined;
 export interface ShieldSlot { readonly id: string; readonly depot: DieValue; readonly index: number; readonly shieldNumber: number | null }

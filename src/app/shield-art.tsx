@@ -23,7 +23,7 @@ export function ShieldArt({number,x=0,y=0,numberSize=17,placeholder="—"}: {num
     {number!==null&&<text y={resource?15:13} textAnchor="middle" fontSize="9" fill="#e1c888">{number<=6?"◆":number<=12?"✦":"✧"} {SHIELD_POINTS[number-1]}</text>}</>}
   </g>;
 }
-export function shieldLabel(number:number) { return `방패 ${number} · ${SHIELD_ABILITIES[number-1]}`; }
+export function shieldLabel(number:number) { return `${number===7?"7번 방패":`방패 ${number}`} · ${SHIELD_ABILITIES[number-1]}`; }
 
 export function diceShieldStatusText(number:number,status:DiceShieldStatus):string {
   if(number===22)return status==="ready"?"이번 페이즈 사용 가능 · 자기 턴에 세 번째 주사위 굴리기":"이번 페이즈에 사용 완료 · 다음 페이즈에 다시 사용 가능";

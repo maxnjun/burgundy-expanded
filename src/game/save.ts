@@ -13,7 +13,7 @@ import { officialMarketRecipe } from "./market-recipes";
 import { parseBoundedGameJson } from "./bounded-json";
 import {validStartingCastlePreview,type StartingCastlePreview} from './starting-castles';
 import {validBoardChoice,type BoardChoiceDraft} from './board-choice';
-import {recoloredRegions,validEarnedEntries} from './core/territory';
+import {normalizeLegacyColorBonuses,recoloredRegions,validEarnedEntries} from './core/territory';
 
 export interface SavedGame {
   readonly format: "burgundy-local-v1";
@@ -113,9 +113,10 @@ export function parseSavedGame(text: string): SavedGame {
   } else if (game.turn.stage === "finished" || game.finalScores !== null) return reject();
   // Only after ALL save validation succeeds: resolve the unambiguous legacy cell binding.
   // Explicit mismatched IDs were rejected above; never repair a broken ownership relation.
+  game=normalizeLegacyColorBonuses(game);
   const layout=shieldLayout(game);
   if(layout?.mounted.some(m=>m.castleTileId===undefined))return {...saved,game:upgradeVineyards(setShieldLayout(game,{...layout,mounted:layout.mounted.map(m=>({...m,castleTileId:m.castleTileId??game.players.find(p=>p.id===m.playerId)!.duchy.cells.find(c=>c.id===m.cellId)!.tileId!}))}))};
-  return {...saved,game:upgradeVineyards(saved.game)};
+  return {...saved,game:upgradeVineyards(game)};
 }
 
 export function serializeSavedGame(save: SavedGame): string {

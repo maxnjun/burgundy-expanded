@@ -77,7 +77,7 @@ export function resolvePlacement(state: GameState, player: PlayerState, tileId: 
   if (completion) {
     completedColors.push(cell.terrain);
     const bonus=completion.bonus;
-    if (bonus) { bonuses.push(bonus); bonusTiles = bonusTiles.filter(b => b.id !== bonus.id); score("color-bonus", completion.points, [9,18]); }
+    if (bonus) { bonuses.push(bonus); bonusTiles = bonusTiles.filter(b => b.id !== bonus.id); score("color-bonus", bonus.points, [9]); }
   }
   const updated = { ...player, silver, workers, bonuses, storage: player.storage.map(id => id === tileId ? null : id), duchy: { ...player.duchy, cells, completedRegionIds, completedColors } };
   entries.push(...fortressLineScore(state, player, updated));

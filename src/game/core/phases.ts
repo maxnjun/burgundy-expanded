@@ -2,7 +2,7 @@ import {refillVineyards,vineScore} from "../vineyards";
 import {recordPhaseDiscards} from '../discarded-tiles';
 import { supplyInn } from "../inns";
 import { startShieldPhase } from "./shield-effects";
-import { hasShield, shieldLayout, setShieldLayout, rewardShieldWorkerGain,SHIELD_POINTS,supplyPhaseShield } from "../shields";
+import { hasShield, shieldLayout, setShieldLayout, rewardShieldWorkerGain,SHIELD_POINTS,SHIELD_SEVEN_BONUS_LABEL,shieldSevenBonusPoints,supplyPhaseShield } from "../shields";
 import type { EngineResult, GameEndResult, Transition } from "../interfaces";
 import type { GameState, Phase, PlayerState, ScoreBreakdown, ScoreEntry, Tile } from "../types";
 import { drawSupplyTile } from "./supply";
@@ -37,10 +37,22 @@ export function finalScore(state: GameState, player: PlayerState): EngineResult<
   // PDF p.13: each crane counts once for a chosen building, including monastery29.
   if(monks.some(n=>(n>=16&&n<=23)||n===29))add("monastery",placed.filter(t=>t.type==="building"&&t.building==="crane").length*4*(hasShield(state,player.id,10)?2:1),"crane-building");
   if(shieldLayout(state)?.effectsActive)for(const m of shieldLayout(state)!.mounted.filter(m=>m.playerId===player.id))add("extension",SHIELD_POINTS[m.shieldNumber-1]*(hasShield(state,player.id,13)?2:1),`shield-${m.shieldNumber}`);
+  if(hasShield(state,player.id,7))additions.push({
+    id:`final:${player.id}:shield-7-color-bonuses`,category:"extension",extensionId:"shields",points:shieldSevenBonusPoints(player),
+    source:{document:"project-user-rule",pages:[],section:SHIELD_SEVEN_BONUS_LABEL},
+  });
   if(state.vineyards)additions.push({id:`final:${player.id}:vineyards`,category:"extension",extensionId:"vineyards",points:vineScore(state.vineyards,player.id),source:{document:"project-user-rule",pages:[],section:"Vineyards reconstruction v0.1"}});
   const earned = state.scoreLedger[player.id];
   const finalAdditionsTotal = additions.reduce((n, e) => n + e.points, 0);
   return { ok: true, value: { playerId: player.id, earned, earnedTotal: player.victoryPoints, finalAdditions: additions, finalAdditionsTotal, total: player.victoryPoints + finalAdditionsTotal } };
+}
+
+export function shieldSevenForecast(state:GameState):{playerId:string;total:number}|undefined {
+  if(state.status!=="playing")return;
+  const owner=state.players.find(p=>hasShield(state,p.id,7));
+  if(!owner)return;
+  const score=finalScore(state,owner);
+  if(score.ok)return {playerId:owner.id,total:score.value.total};
 }
 
 export function checkCoreGameEnd(state: GameState): EngineResult<GameEndResult> {

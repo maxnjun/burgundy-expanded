@@ -42,6 +42,13 @@ export interface ActionLogData {text:string;playerId?:string;playerColor?:import
 export function createActionLog(before:GameState,after:GameState,action:GameAction,prefix="",automatic=false):string {
  const p=before.players.find(p=>p.id===action.playerId)!,next=after.players.find(other=>other.id===p.id)!;
  const delta=([['승점',next.victoryPoints-p.victoryPoints],['은화',next.silver-p.silver],['일꾼',next.workers-p.workers]] as const).filter(([,n])=>n!==0).map(([name,n])=>`${name} ${n>0?'+':''}${n}`);
+ if(before.status!=="finished"&&after.status==="finished")for(const score of after.finalScores??[]){
+  const bonus=score.finalAdditions.find(e=>e.id===`final:${score.playerId}:shield-7-color-bonuses`);
+  if(bonus){
+   const name=score.playerId===p.id?"":`${after.players.find(player=>player.id===score.playerId)!.name} · `;
+   delta.push(`${name}${bonus.source.section} +${bonus.points}점`);
+  }
+ }
  if(action.type==='extension'&&action.extensionId==='additional-hexes'&&action.command==='recolor')delta.push(`기존 지역 점수 ${previewRecolor(before,p,action.payload as RecolorTarget).points}점 반납`);
  const dice:ActionLogData['dice']=(before.dice.players[p.id]??[]).flatMap((d,i)=>!d.used&&after.dice.players[p.id]?.[i]?.used?[{index:i+1,value:after.dice.players[p.id][i].value,source:'player' as const,color:playerColorKey(p)}]:[]);
  const payload=action.type==='resolve-choice'?before.turn.pendingChoice?.options.find(o=>o.id===action.optionId)?.payload as unknown as {intent?:import('./types').ActionIntent;tileId?:string;vineBlack?:{tileId:string};shield?:import('./core/shield-effects').BonusShieldTarget}|null:undefined;

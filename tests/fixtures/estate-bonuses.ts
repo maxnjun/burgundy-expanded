@@ -27,3 +27,15 @@ export function completionAction(game:GameState){
  const action=directActions(game,player.id).find(a=>a.type==='use-die'&&a.intent.kind==='place-tile'&&a.intent.tileId===player.storage[0]&&a.adjustment.workersSpent===0);
  assert.ok(action,'real legal completion placement');return action;
 }
+
+export function beforeSecondColorBonus(){
+ const game=completionReady();
+ const player=game.players[0];
+ const bonus=game.market.bonusTiles.find(b=>b.color==='ship'&&b.rank==='first')!;
+ const points={id:'fixture:ship:bonus',category:'color-bonus' as const,points:bonus.points,source:{document:'special-edition-rulebook' as const,pages:[9],section:'Tile placement scoring'}};
+ return {...game,
+  players:game.players.map(p=>p.id===player.id?{...p,bonuses:[bonus],victoryPoints:points.points,duchy:{...p.duchy,completedColors:['ship' as const]}}:p),
+  market:{...game.market,bonusTiles:game.market.bonusTiles.filter(b=>b.id!==bonus.id)},
+  scoreLedger:{...game.scoreLedger,[player.id]:[points]},
+ };
+}

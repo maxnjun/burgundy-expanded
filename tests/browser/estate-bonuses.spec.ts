@@ -4,9 +4,11 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import sharp from 'sharp';
 import manifest from '../../public/assets/tokens/estate/manifest.json';
-import {completionReady,completionAction} from '../fixtures/estate-bonuses';
+import {beforeSecondColorBonus,completionReady,completionAction} from '../fixtures/estate-bonuses';
+import {choose,mount,startPhase,step} from '../fixtures/shields';
 import {serializeSavedGame} from '../../src/game/save';
 import {beginHistory} from '../../src/game/turn-history';
+import {createActionLog} from '../../src/game/action-log';
 import {isolatedRooms} from './isolated-rooms';
 import type {GameState} from '../../src/game/types';
 
@@ -27,11 +29,11 @@ async function bonusPixels(panel:Locator){
  return Buffer.from(url.split(',')[1],'base64');
 }
 async function press(target:Locator){if(await target.page().evaluate(()=>navigator.maxTouchPoints>0))await target.tap();else await target.click();}
-async function local(page:Page,g:GameState){
- const saved=serializeSavedGame({format:'burgundy-local-v1',randomAlgorithm:'counter-v1',game:g,logs:[],view:{zoom:1,focus:false,table:true,boardZooms:{}}});
+async function local(page:Page,g:GameState,{logs=[],hotseat=false,pinned=false}:{logs?:string[];hotseat?:boolean;pinned?:boolean}={}){
+ const saved=serializeSavedGame({format:'burgundy-local-v1',randomAlgorithm:'counter-v1',game:g,logs,view:{zoom:1,focus:false,table:true,hotseat,boardZooms:{}}});
  await page.addInitScript(s=>{if(!sessionStorage.getItem('bonus-installed')){localStorage.setItem('burgundy-expanded:local-v1',s);sessionStorage.setItem('bonus-installed','1');}},saved);
  await page.goto('/');await expect(page.locator('main')).toHaveAttribute('data-game-revision',String(g.revision));
- await press(page.getByRole('button',{name:'⚙ 게임 준비',exact:true}));await page.getByLabel('합법 행동 및 안내 문구 상단 고정',{exact:true}).uncheck();await press(page.getByRole('button',{name:'⚙ 게임 준비',exact:true}));
+ if(!pinned){await press(page.getByRole('button',{name:'⚙ 게임 준비',exact:true}));await page.getByLabel('합법 행동 및 안내 문구 상단 고정',{exact:true}).uncheck();await press(page.getByRole('button',{name:'⚙ 게임 준비',exact:true}));}
 }
 async function claim(page:Page,g:GameState,online=false){
  const action=completionAction(g);if(action.type!=='use-die'||action.intent.kind!=='place-tile')throw Error('completion placement');
@@ -41,6 +43,28 @@ async function claim(page:Page,g:GameState,online=false){
  await press(page.getByRole('button',{name:new RegExp(`^${player.name} 개인 보관 1 `)}));
  await press(page.locator('.estate-panel').nth(player.seat).locator(`[data-estate-cell="${action.intent.cellId}"]`));
 }
+
+test('shield 7 forecast, final score and action log render as separate points',async({page},info)=>{
+ const first=mount(beforeSecondColorBonus(),7);
+ const completed=step(first,completionAction(first));
+ const upkeep=startPhase({...completed,turn:{...completed.turn,phase:'E'},market:{...completed.market,phaseGoods:{A:[],B:[],C:[],D:[],E:[]}}});
+ const paid=choose(upkeep,o=>o.id==='pay:7:silver');
+ const advance={type:'advance-phase',playerId:'seat-1'} as const;
+ const finished=step(paid,advance),log=createActionLog(paid,finished,advance);
+ await local(page,first,{hotseat:true,pinned:true});
+ const forecast=page.getByRole('region',{name:'현재 누적 점수'}).getByText(/예상 최종 .*7번 방패/);
+ await expect(forecast).toContainText('7번 방패 +5점');
+ await page.reload();
+ await expect(forecast).toContainText('7번 방패 +5점');
+ await page.evaluate(s=>{localStorage.setItem('burgundy-expanded:local-v1',s);},serializeSavedGame({format:'burgundy-local-v1',randomAlgorithm:'counter-v1',game:finished,logs:[log],view:{zoom:1,focus:false,hotseat:true,table:true,boardZooms:{}}}));
+ await page.reload();
+ const result=page.getByRole('region',{name:'게임 결과'});
+ await expect(result.getByRole('row',{name:'방패 7 8',exact:true})).toBeVisible();
+ await expect(result.getByRole('row',{name:'7번 방패 · 색상 완성 보너스 추가 승점 10',exact:true})).toBeVisible();
+ await press(page.getByText('행동과 점수 기록 · 1개',{exact:true}));
+ await expect(page.locator('.action-log-panel')).toContainText('7번 방패 · 색상 완성 보너스 추가 승점 +10점');
+ await result.screenshot({path:info.outputPath('shield-seven-settlement.png')});
+});
 
 test('all 36 bonus assets have correct number, transparent alpha and common silhouette',async({page})=>{
  await page.goto('/');expect(manifest.assets).toHaveLength(36);let reference:Buffer|undefined;
@@ -107,7 +131,7 @@ test('online both seats share bonus art, refresh and authenticated undo restores
  try{
   const owner=await(await fetch(server.url+'/api/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'보상A'})})).json();
   const guest=await(await fetch(`${server.url}/api/rooms/${owner.id}/join`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'보상B'})})).json();
-  const file=join(server.directory,owner.id+'.json'),raw=JSON.parse(await readFile(file,'utf8'));const g={...completionReady(),revision:raw.game.revision+10};raw.game=g;raw.history=beginHistory(g,[],true);raw.logs=[];await writeFile(file,JSON.stringify(raw));
+  const file=join(server.directory,owner.id+'.json'),raw=JSON.parse(await readFile(file,'utf8'));const g={...mount(completionReady(),7),revision:raw.game.revision+10};raw.game=g;raw.history=beginHistory(g,[],true);raw.logs=[];await writeFile(file,JSON.stringify(raw));
   for(const context of [page.context(),peer]){
    await context.route('**/api/rooms{,/**}',async r=>{const q=r.request(),res=await fetch(server.url+new URL(q.url()).pathname,{method:q.method(),headers:{...q.headers(),host:new URL(server.url).host,origin:server.url},body:q.postData()??undefined});await r.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:Buffer.from(await res.arrayBuffer())});});
    await context.routeWebSocket('**/api/rooms/*/live',ws=>ws.close());
@@ -116,6 +140,7 @@ test('online both seats share bonus art, refresh and authenticated undo restores
   const other=await peer.newPage();await page.goto('/online');await other.goto('/online');await expect(page.locator('main')).toHaveAttribute('data-game-revision',String(g.revision));
   await page.locator('.online-game-settings>summary').click();await page.getByLabel('상단 턴 안내 따라오기',{exact:true}).uncheck();await page.locator('.online-game-settings>summary').click();
   await claim(page,g,true);
+  for(const p of [page,other])await expect(p.getByRole('region',{name:'현재 누적 점수'})).toContainText('7번 방패 +5점');
   for(const p of [page,other]){await expect(p.locator('.earned-bonuses [data-estate-bonus-art="mine:5"]')).toHaveCount(1);await expect(p.locator('[data-bonus-stack=mine] [data-bonus-rank=first]')).toHaveCount(0);}
   await page.reload();await other.reload();for(const p of [page,other])await expect(p.locator('.earned-bonuses [data-estate-bonus-art="mine:5"]')).toHaveCount(1);
   await page.locator('.estate-panel').first().screenshot({path:info.outputPath('online-first-bonus-reconnected.png')});await press(page.getByRole('button',{name:'이전 행동으로',exact:true}));

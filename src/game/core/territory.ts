@@ -36,7 +36,32 @@ export function colorCompletion(state:GameState,player:PlayerState,cells:readonl
  const color=cells.filter(c=>c.terrain===terrain);
  if(!color.length||color.some(c=>!c.tileId)||player.duchy.completedColors.includes(terrain))return null;
  const bonus=state.market.bonusTiles.filter(b=>b.color===terrain).sort((a,b)=>Number(a.rank==='second')-Number(b.rank==='second'))[0];
- return {bonus,points:(bonus?.points??0)*(hasShield(state,player.id,7)?2:1)};
+ return {bonus};
+}
+
+export function normalizeLegacyColorBonuses(state:GameState):GameState{
+ if(state.status!=="playing")return state;
+ const scoreLedger={...state.scoreLedger};
+ const players=state.players.map(player=>{
+  const ledger=scoreLedger[player.id],awards=ledger.filter(entry=>entry.category==="color-bonus");
+  // Both lists follow claim order. Only correct intact, unambiguous histories from the previous rule.
+  if(!awards.length||!Array.isArray(player.bonuses)||awards.length!==player.bonuses.length||!awards.every((entry,i)=>{
+   const base=player.bonuses[i]?.points;
+   return typeof base==='number'&&Number.isSafeInteger(base)&&base>0&&(entry.points===base||entry.points===base*2);
+  }))return player;
+  let index=0,excess=0;
+  const adjusted=ledger.map(entry=>{
+   if(entry.category!=="color-bonus")return entry;
+   const points=player.bonuses[index++].points;
+   if(points===entry.points)return entry;
+   excess+=entry.points-points;
+   return {...entry,points};
+  });
+  if(!excess||excess>player.victoryPoints)return player;
+  scoreLedger[player.id]=adjusted;
+  return {...player,victoryPoints:player.victoryPoints-excess};
+ });
+ return players.some((p,i)=>p!==state.players[i])?{...state,players,scoreLedger}:state;
 }
 
 export function recolorTargets(state:GameState,player:PlayerState):RecolorTarget[]{
@@ -76,7 +101,7 @@ export function applyRecolor(state:GameState,player:PlayerState,target:RecolorTa
    {id:`${id}:phase`,category:'phase-bonus',points:PHASE_COMPLETION_POINTS[state.turn.phase],regionId:region.id,source});
  }
  const color=colorCompletion(state,player,cells,old.terrain);
- if(color?.bonus)entries.push({id:`recolor:${state.revision+1}:color`,category:'color-bonus',points:color.points,source});
+ if(color?.bonus)entries.push({id:`recolor:${state.revision+1}:color`,category:'color-bonus',points:color.bonus.points,source});
  const updated:PlayerState={...player,duchy:{...player.duchy,cells,recoloredCell:target,completedRegionIds:[...finished],
   completedColors:color?[...player.duchy.completedColors,old.terrain]:player.duchy.completedColors},
   bonuses:color?.bonus?[...player.bonuses,color.bonus]:player.bonuses,

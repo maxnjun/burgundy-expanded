@@ -31,8 +31,8 @@ export function moveTile(game:GameState,match:(tile:Tile)=>boolean,cellId?:strin
 export const special=(command:string,payload:import('../../src/game/types').JsonValue=null,extensionId:'additional-hexes'|'shields'='shields',playerId='seat-1'):GameAction=>
  ({type:'extension',extensionId,command,payload,playerId});
 
-export function officialTerritory(){
- let game=customGame(2,false);
+export function officialTerritory(shields=false){
+ let game=customGame(2,shields);
  const p=game.players[0],cells=p.duchy.cells;
  const regions=deriveRegions(cells).filter(r=>r.terrain!=='castle'&&r.terrain!=='monastery'&&r.cellIds.length===2);
  const region=regions.find(r=>cells.some(c=>c.terrain!==r.terrain&&!c.tileId&&r.cellIds.some(id=>areAxialNeighbors(c.coord,cells.find(x=>x.id===id)!.coord))))!;

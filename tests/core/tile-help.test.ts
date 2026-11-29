@@ -21,6 +21,8 @@ test("encyclopedia and effects share complete numbered monastery32 and shield24 
  }
  assert.equal(getTileHelp("monastery",33),undefined);assert.equal(getTileHelp("shield",0),undefined);
  assert.equal(getTileHelp("monastery",31)!.tile?.back,"black");
+ assert.equal(getTileHelp("shield",7)!.name,"7번 방패 · 보유 보너스 타일 점수 두 배");
+ assert.equal(getTileHelp("shield",7)!.summary,"게임 종료 시 보유한 모든 색상 완성 보너스 타일의 승점만큼 추가 승점을 받습니다.");
  assert.equal(TILE_HELP_CATEGORIES.findIndex(c=>c.kind==="shield"),TILE_HELP_CATEGORIES.findIndex(c=>c.kind==="monastery")+1);
 });
 test("all approved images exist and the reference catalog covers buildings10 animals13 and extensions",()=>{

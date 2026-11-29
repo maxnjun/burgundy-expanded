@@ -76,7 +76,7 @@ test('31 merges two scored regions and uses the paid amounts independently of cu
 });
 
 test('31 splits one incomplete source into new scoring regions without refunding unrelated awards',()=>{
- const {game}=officialTerritory();
+ const game=customMount(officialTerritory(true).game,7);
  const target=game.players[0].duchy.cells.find(c=>!c.tileId);
  assert.ok(target);
  const actor=game.players[0],original=actor.duchy.cells.find(c=>c.id===actor.duchy.startingCastleCellId)!;
@@ -92,7 +92,9 @@ test('31 splits one incomplete source into new scoring regions without refunding
  const changed=step(n,special('recolor',t,'additional-hexes'));
  assert.deepEqual(changed.players[0].duchy.completedRegionIds,['s','monastery31:1','monastery31:3']);
  assert.equal(changed.players[0].victoryPoints,45);
- assert.equal(changed.scoreLedger['seat-1'].filter(e=>e.id.startsWith('recolor:')&&e.category==='color-bonus').length,1);
+ assert.deepEqual(changed.scoreLedger['seat-1'].filter(e=>e.id.startsWith('recolor:')&&e.category==='color-bonus').map(e=>e.points),[5]);
+ const score=finalScore(changed,changed.players[0]);assert.ok(score.ok);
+ assert.equal(score.value.finalAdditions.find(e=>e.id.endsWith(':shield-7-color-bonuses'))?.points,5);
 });
 
 test('31 refund remains at final scoring when the expanded region is incomplete',()=>{
