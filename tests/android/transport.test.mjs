@@ -30,6 +30,14 @@ test('cancelled API request does not start native HTTP', async () => {
   const abort = new AbortController(); abort.abort();
   await assert.rejects(nativeRequest(new Request('https://example.test/api/rooms', {signal: abort.signal}), () => {assert.fail('must not send');}), {name: 'AbortError'});
 });
+test('unchanged online revisions have a valid bodyless 204 response', async () => {
+  const response = await nativeRequest(new Request('https://burgundy-expanded.onrender.com/api/rooms/test'), async request => ({
+    status: 204, data: '', headers: {'cache-control': 'no-store'}, url: request.url,
+  }));
+  assert.equal(response.status, 204);
+  assert.equal(response.body, null);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+});
 test('timeout does not report a late native response as a new successful action', async () => {
   const abort = new AbortController(); let resolve;
   const pending = nativeRequest(new Request('https://example.test/api/rooms', {signal: abort.signal}), () => new Promise(r => {resolve = r;}));

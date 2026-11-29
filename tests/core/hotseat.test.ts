@@ -54,7 +54,9 @@ test('seat colors normalize duplicates without losing prior seats; all six color
 test('legacy save compatibility, untrusted hotseat metadata and stale history limits',()=>{
  const g=createPracticeSession({seed:'hotseat-save',names:['a','b']}),s=save(g);
  const legacy={...s,view:{zoom:1,focus:false,boardZooms:{}}};assert.deepEqual(parseSavedGame(serializeSavedGame(legacy)),legacy);
- for(const invalid of [{...s,view:{...s.view,hotseat:'yes'}},{...s,view:{...s.view,computerPlayerIds:['seat-1']}},{...legacy,undo:'{}'},{...s,undo:'x'.repeat(4_000_001)}])assert.throws(()=>parseSavedGame(JSON.stringify(invalid)));
+ const mixed={...s,view:{...s.view,computerPlayerIds:['seat-1']}};
+ assert.deepEqual(parseSavedGame(serializeSavedGame(mixed)),mixed);
+ for(const invalid of [{...s,view:{...s.view,hotseat:'yes'}},{...s,view:{...s.view,computerPlayerIds:['seat-1','seat-2']}},{...s,view:{...s.view,computerPlayerIds:['seat-9']}},{...legacy,undo:'{}'},{...s,undo:'x'.repeat(4_000_001)}])assert.throws(()=>parseSavedGame(JSON.stringify(invalid)));
  assert.throws(()=>parseSavedGame(' '.repeat(2_000_001)+JSON.stringify(legacy)));
  const padded=JSON.stringify({...s,undo:' '.repeat(2_000_010)});assert.ok(parseSavedGame(padded).undo);
  assert.throws(()=>parseSavedGame(' '.repeat(6_000_001)));

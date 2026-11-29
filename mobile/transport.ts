@@ -16,6 +16,8 @@ export async function nativeRequest(request: Request, send: (options: HttpOption
       if (request.signal.aborted) abort();
     })]);
     // A timed-out POST may still commit; the existing persistent requestId handles replay.
-    return new Response(typeof result.data === 'string' ? result.data : JSON.stringify(result.data), {status: result.status, headers: result.headers});
+    const bodyless=request.method==='HEAD'||[204,205,304].includes(result.status);
+    const content=bodyless?null:typeof result.data==='string'?result.data:JSON.stringify(result.data);
+    return new Response(content,{status:result.status,headers:result.headers});
   } finally {if (abort) request.signal.removeEventListener('abort', abort);}
 }

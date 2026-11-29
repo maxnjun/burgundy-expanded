@@ -61,6 +61,45 @@ for(const count of [2,3,4])test(`Android hotseat ${count} identities, active boa
  await page.screenshot({path:info.outputPath(`hotseat-${count}-turn.png`)});
 });
 function hex(s:string){return `rgb(${s.slice(1).match(/../g)!.map(v=>parseInt(v,16)).join(', ')})`;}
+test('Android mixed hotseat uses bundled AI worker and preserves seats across reload',async({page,baseURL},info)=>{
+ test.skip(info.project.name!=='desktop-1280','Android layout simulation');
+ await page.setViewportSize({width:390,height:820});
+ await page.route('**/*',route=>new URL(route.request().url()).origin===new URL(baseURL!).origin?route.continue():route.abort());
+ const workers:string[]=[];
+ page.on('worker',worker=>workers.push(worker.url()));
+ await android(page);
+ await page.getByRole('button',{name:'핫시트 — 한 기기에서 2~4인',exact:true}).click();
+ await page.getByLabel('플레이어 수',{exact:true}).selectOption('3');
+ await page.getByLabel('좌석 2 조작',{exact:true}).selectOption('computer');
+ await page.getByLabel('좌석 3 조작',{exact:true}).selectOption('computer');
+ await expect(page.getByLabel('좌석 1 조작').locator('option[value="computer"]')).toHaveAttribute('disabled','');
+ await page.getByLabel('좌석 3 조작',{exact:true}).selectOption('human');
+ await page.getByLabel('시작 플레이어 결정 방식',{exact:true}).selectOption('manual');
+ await page.getByLabel('시작 플레이어',{exact:true}).selectOption({index:1});
+ await page.getByLabel('포도밭 확장',{exact:true}).check();
+ await page.getByText('커스텀 무역로 · 직접 판매당1칸',{exact:true}).click();
+ await page.getByText('여관 · 은화2 / 구역 크기+1',{exact:true}).click();
+ await page.getByText('방패 확장 · 24종 능력·유지비·종료 점수 (로컬)',{exact:true}).click();
+ await page.getByRole('button',{name:'핫시트 게임 시작',exact:true}).click();
+ await expect(page.locator('main')).toHaveAttribute('data-active-player','seat-3');
+ await expect.poll(()=>workers.length).toBeGreaterThan(0);
+ for(const id of ['seat-3','seat-1']){
+  await expect(page.locator('.estate-panel').first()).toHaveAttribute('data-player-id',id);
+  await page.locator('[data-can-start="true"]').first().click();
+  await page.getByRole('button',{name:'확정 및 턴 종료',exact:true}).click();
+ }
+ await expect.poll(async()=>(await state(page)).turn.activePlayerId).toBe('seat-3');
+ const raw=(p:Page)=>p.evaluate(()=>JSON.parse(localStorage.getItem('burgundy-expanded:local-v1')!));
+ const active=await raw(page);
+ expect(active.game.dice.players['seat-2'].every((d:{used:boolean})=>d.used)).toBe(true);
+ expect(active.game.config.extensions.map((e:{id:string})=>e.id)).toEqual(expect.arrayContaining(['shields','vineyards','trade-routes','inns']));
+ await page.reload();await style(page);
+ await expect(page.locator('.estate-panel').first()).toHaveAttribute('data-player-id','seat-3');
+ await expect.poll(raw.bind(null,page)).toEqual(active);
+ await page.getByRole('button',{name:'게임 준비',exact:false}).click();
+ await expect(page.getByLabel('좌석 2 조작')).toHaveValue('computer');
+ await expect(page.getByLabel('좌석 3 조작')).toHaveValue('human');
+});
 test('Android position changes live without consuming selection; zooms and designs keep both layouts',async({page},info)=>{
  test.skip(info.project.name!=='desktop-1280','Android landscape simulation');await page.setViewportSize({width:866,height:364});await android(page);const initial=vineFixture();await load(page,initial);
  const setup=page.getByRole('button',{name:'⚙ 게임 준비',exact:true});await setup.click();await page.getByLabel('합법 행동 및 안내 문구 상단 고정',{exact:true}).uncheck();await setup.click();

@@ -13,7 +13,9 @@ Capacitor 8로 기존 Next 화면을 패키징한다. `npm run android:web`는 �
 
 ## 오프라인과 온라인
 
-APK 안에 화면·게임 규칙·모든 public 에셋이 들어 있다. 기존 로컬/AI 및 2~4인 핫시트는 인터넷 없이 실행한다. 온라인만 인터넷이 필요하다.
+APK 안에 화면·게임 규칙·실행용 에셋이 들어 있다. 기존 로컬/AI 및 2~4인 핫시트는 인터넷 없이 실행한다. 핫시트 준비 화면의 좌석별 조작 메뉴에서 사람과 AI를 섞을 수 있다. 한 명 이상은 사람으로 둔다. Android는 웹과 동일한 판단 코드를 앱 내부 Web Worker에서 실행한다. 온라인만 인터넷이 필요하다.
+
+정적 export는 웹의 같은 콘텐츠 해시 에셋을 재사용한다. 원본과 전체 RGBA 값·해상도가 일치하면서 더 작은 WebP만 채택한다. APK에는 실행에 필요한 해시 에셋과 해시를 사용하지 않는 에셋을 담고 원본 파일은 저장소에 보존한다.
 
 `server.url`을 사용하지 않는다. `server.hostname`은 기존 Render 도메인과 일치하는 **APK 내부 에셋의 HTTPS origin**이다. 이 값은 저장소 origin과 WebSocket 출처 검사에 영향을 주므로 임의로 변경하지 않는다. 일반 Next 요청/이미지는 WebView 로컬 서버로, `/api/*`만 CapacitorHttp로 기존 HTTPS 서버에 전달한다. WebSocket은 기존 wss 연결과 인증/폴링 복구를 그대로 쓴다. 앱 복귀 시 기존 재동기화 이벤트를 발생시킨다. 서버 검증, 토큰, 요청ID, revision, timeout/replay 처리를 유지한다. 토큰을 URL이나 빌드 파일에 넣지 않는다.
 
@@ -23,7 +25,7 @@ APK 안에 화면·게임 규칙·모든 public 에셋이 들어 있다. 기존 
 
 Android의 기본 SPA fallback이 `/online` 새로고침에 첫 화면을 돌려주는 문제는 `OfflineWebViewClient`에서 해결한다. 앱 내부의 알려진 화면 경로만 해당 번들 `index.html`로 연결하고, 실제 응답·브리지 삽입은 Capacitor에 위임한다. URL의 방 코드 query는 유지한다.
 
-0.1.6/code7부터 로컬 게임 JSON과 일치하는 Undo sidecar는 `LocalGameStorePlugin`의 앱 전용 SharedPreferences 단일 `commit()`으로 저장한다. 처음 업데이트할 때 native 저장이 없으면 기존 WebView localStorage를 읽어 자동 이전한다. 쓰기를 순서대로 처리하며 새 게임은 디스크 저장 성공 응답 뒤에만 화면에 들어간다. 이전 자동 저장으로 되돌아가거나 다른 게임의 Undo가 붙지 않도록 게임 전체와 기록을 함께 확정한다. 웹은 기존 localStorage를 사용하며 APK에도 호환 캐시로 유지한다. 디자인1/안내 설정과 온라인 자리·미확정 요청은 기존 localStorage에 유지한다. 시스템 앱 데이터 지우기/앱 삭제는 저장을 삭제한다. Android 클라우드 백업은 자리 토큰 보호를 위해 끈다.
+0.1.6/code7부터 로컬 게임 JSON과 일치하는 Undo sidecar는 `LocalGameStorePlugin`의 앱 전용 SharedPreferences 단일 `commit()`으로 저장한다. 처음 업데이트할 때 native 저장이 없으면 기존 WebView localStorage를 읽어 자동 이전한다. 쓰기를 순서대로 처리하며 새 게임은 디스크 저장 성공 응답 뒤에만 화면에 들어간다. 이전 자동 저장으로 되돌아가거나 다른 게임의 Undo가 붙지 않도록 게임 전체와 기록을 함께 확정한다. 핫시트의 AI 좌석도 기존 저장 필드에 포함된다. 웹은 기존 localStorage를 사용하며 APK에도 호환 캐시로 유지한다. 디자인1/안내 설정과 온라인 자리·미확정 요청은 기존 localStorage에 유지한다. 시스템 앱 데이터 지우기/앱 삭제는 저장을 삭제한다. Android 클라우드 백업은 자리 토큰 보호를 위해 끈다.
 
 핫시트의 새 게임마다 UUID 시드를 사용해 기존 엔진의 정상 전체 생성 경로를 호출한다. 종료 화면의 `새 핫시트 게임`으로 설정에 돌아갈 수 있고, 진행 중이거나 시작 성을 임시/일부 배치한 경우에는 종료 확인을 받는다. 생성 중에는 중복 실행을 막고 저장 실패 시 기존 게임을 유지한다. 수동으로 내보낸 이전 게임 JSON은 그대로 다시 불러올 수 있다. 게임 규칙·GameState/방 저장 스키마·운영 데이터는 변경하지 않는다. 일반 행동의 비동기 저장 완료 전 즉시 프로세스를 강제 종료하면 마지막 미확정 행동은 유실될 수 있으나, 새 게임 진입은 저장 완료를 기다린다.
 
@@ -40,6 +42,8 @@ npm ci
 npm run test:android
 npm run android:debug
 ```
+
+작업 트리에 다른 변경이 있다면 `npm run android:web -- --ref=<커밋 SHA>`로 지정한 Git 커밋의 웹 코드와 에셋을 내보낼 수 있다. Android 쪽 버전 파일을 맞춘 뒤 `npx cap sync android`, `node scripts/android-build.mjs debug` 순서로 패키징한다.
 
 이 명령은 Android 전용 정적 빌드 → `cap sync android` → Gradle assembleDebug를 수행한다. 결과는 `.local-data/android/apk/burgundy-expanded-<versionName>-<versionCode>-debug.apk`와 `android/app/build/outputs/apk/debug/app-debug.apk`다. APK/SDK/키/캐시/복사된 웹 산출물은 Git에 넣지 않는다. `android/`의 Gradle wrapper·manifest·Java·리소스와 Capacitor 설정은 추적한다.
 
