@@ -99,7 +99,7 @@ export class GameMotion extends Component<Props,Record<string,never>,Snapshot>{
  private host=createRef<HTMLSpanElement>();
  private layer:HTMLDivElement|undefined;
  private active=new Map<string,()=>void>();
- private timers=new Set<ReturnType<typeof setTimeout>>();
+ private pendingCues=new Set<()=>void>();
  private reduced:MediaQueryList|undefined;
  private unsubscribe:(()=>void)|undefined;
  private speed=1;
@@ -131,11 +131,19 @@ export class GameMotion extends Component<Props,Record<string,never>,Snapshot>{
  }
  private refreshSpeed=()=>{const next=movementSpeed();if(this.speed!==next)this.clear();this.speed=next;};
  private clearFlights=()=>{for(const stop of this.active.values())stop();this.active.clear();this.layer?.remove();this.layer=undefined;};
- private clear=()=>{this.clearFlights();for(const timer of this.timers)clearTimeout(timer);this.timers.clear();};
- private cue(cue:Cue,wait=0){
-  if(!wait){playCue(cue);return;}
-  const timer=setTimeout(()=>{this.timers.delete(timer);playCue(cue);},wait);
-  this.timers.add(timer);
+ private clear=()=>{for(const cancel of this.pendingCues)cancel();this.clearFlights();};
+ private cue(cue:Cue,wait=0,animation?:Animation){
+  if(!animation&&!wait){playCue(cue);return;}
+  const due=performance.now()+wait;
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  const cancel=()=>{clearTimeout(timer);this.pendingCues.delete(cancel);};
+  const play=()=>{if(this.pendingCues.has(cancel)){cancel();playCue(cue);}};
+  this.pendingCues.add(cancel);
+  if(animation){
+   void animation.finished.then(play,()=>{
+    if(this.pendingCues.has(cancel))timer=setTimeout(play,Math.max(0,due-performance.now()));
+   });
+  }else timer=setTimeout(play,wait);
  }
  private sprite(key:string,content:Element,from:DOMRect,to:DOMRect,duration:number,delay:number,kind:string,vanish=false,hidden:readonly Element[]=[],angle=0){
   if(!this.speed||!Element.prototype.animate||document.hidden)return;
@@ -167,6 +175,7 @@ export class GameMotion extends Component<Props,Record<string,never>,Snapshot>{
   };
   animation.onfinish=animation.oncancel=clear;
   this.active.set(key,clear);
+  return animation;
  }
  getSnapshotBeforeUpdate({frame:before}:Props):Snapshot{
   const after=this.props.frame,root=this.host.current?.parentElement;
@@ -190,12 +199,13 @@ export class GameMotion extends Component<Props,Record<string,never>,Snapshot>{
   try{this.replay(root,snapshot);}catch{this.clear();}
  }
  private replay(root:Element,{change,flights,origins}:NonNullable<Snapshot>){
-  const cues=new Map<Cue,number[]>();
-  const sound=(cue:Cue,time:number)=>{const times=cues.get(cue)??[];if(!times.length||cue==="goods"&&times.length<4&&time-times.at(-1)!>=55)times.push(time);cues.set(cue,times);};
-  for(const t of change.transfers){
-   if(t.cue!=="color"&&t.cue!=="region")sound(t.cue,this.speed*(t.duration+(t.delay??0)));
-   if(t.cue==="trade")sound("sell",this.speed*(t.duration+(t.delay??0)));
-  }
+  const cues=new Map<Cue,{time:number;animation?:Animation}[]>();
+  const sound=(cue:Cue,time:number,animation?:Animation)=>{
+   const notes=cues.get(cue)??[];
+   if(!notes.length||cue==="goods"&&notes.length<4&&time-notes.at(-1)!.time>=55)notes.push({time,animation});
+   cues.set(cue,notes);
+  };
+  const arrivals=new Map<string,Animation>();
   for(const {transfer:t,from,copy,angle:fromAngle} of flights){
    const target=t.to&&locate(root,t.to.key,t.to.zone,t.to.player),to=target?.anchor;
    const delay=(t.delay??0)*this.speed,duration=t.duration*this.speed;
@@ -215,8 +225,14 @@ export class GameMotion extends Component<Props,Record<string,never>,Snapshot>{
     if(angle>Math.PI)angle-=2*Math.PI;
     if(angle< -Math.PI)angle+=2*Math.PI;
    }
-   this.sprite(t.id,content,source,destination,duration,delay,t.cue,!!t.vanish||!end,hide,angle);
+   const arrival=this.sprite(t.id,content,source,destination,duration,delay,t.cue,!!t.vanish||!end,hide,angle);
+   if(arrival)arrivals.set(t.id,arrival);
    if(outdoorFallback)this.layer?.lastElementChild?.setAttribute("data-motion-nearby","");
+  }
+  for(const t of change.transfers){
+   const time=this.speed*(t.duration+(t.delay??0)),arrival=arrivals.get(t.id);
+   if(t.cue!=="color"&&t.cue!=="region")sound(t.cue,time,arrival);
+   if(t.cue==="trade")sound("sell",time,arrival);
   }
   const targetArt=new Map(change.transfers.filter(t=>t.to).map(t=>[t.to!.key,t]));
   for(const gain of change.gains){
@@ -226,30 +242,34 @@ export class GameMotion extends Component<Props,Record<string,never>,Snapshot>{
    const cause=gain.origin&&targetArt.get(gain.origin.key);
    const starts=gain.value>0&&cause?(cause.delay??0)+Math.min(cause.duration,320):0;
    this.gain(gain,anchor?.visible?anchor:origins.get(gain),resource,score,sound,change.rewound,starts);
-   if(!change.rewound&&gain.value<0&&gain.type==="silver"&&cause)sound("silver",this.speed*(cause.duration+(cause.delay??0)));
+   if(!change.rewound&&gain.value<0&&gain.type==="silver"&&cause)sound("silver",this.speed*(cause.duration+(cause.delay??0)),arrivals.get(cause.id));
   }
   if(change.rewound){this.cue("undo");return;}
   if(change.finishCue)this.cue(change.finishCue,change.finishCue==="finish"?0:this.speed*200);
   else if(change.reward)this.cue(change.reward,this.speed*(change.reward==="color"?400:135));
-  for(const [cue,times] of cues){
+  for(const [cue,notes] of cues){
    if(change.finishCue==="finish"||cue==="points"&&(change.reward||change.finishCue))continue;
-   for(const time of times)this.cue(cue,time);
+   for(const {time,animation} of notes)this.cue(cue,time,animation);
   }
  }
- private gain(gain:Gain,origin:Anchor|undefined,resource:Anchor|undefined,score:Anchor|undefined,sound:(cue:Cue,ms:number)=>void,rewound:boolean,starts:number){
+ private gain(gain:Gain,origin:Anchor|undefined,resource:Anchor|undefined,score:Anchor|undefined,sound:(cue:Cue,ms:number,animation?:Animation)=>void,rewound:boolean,starts:number){
   const {type,value,player}=gain,speed=this.speed;
-  if(value>0)sound(type,rewound?0:speed*(starts+(type==="points"?0:300)));
+  const gainSound=(arrival?:Animation)=>{
+   if(value>0)sound(type,rewound?0:speed*(starts+(type==="points"?0:300)),arrival);
+  };
   const aim=resource?.visible?resource:score?.visible?score:undefined;
   const anchor=type==="points"||value>0?(origin?.visible?origin:aim):aim;
-  if(!anchor||!speed)return;
+  if(!anchor||!speed){gainSound();return;}
   const rect=anchor.rect,x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+  let arrival:Animation|undefined;
   if(value>0&&type!=="points"&&resource?.visible){
    const image=document.createElement("img");image.src=resourceAssets[type];
    const size=Math.min(32,Math.max(18,resource.rect.height));
    const target=new DOMRect(resource.rect.x+resource.rect.width/2-size/2,resource.rect.y+resource.rect.height/2-size/2,size,size);
    const startX=origin?.visible?x:x-35,startY=origin?.visible?y:y+24;
-   this.sprite(`${player}:${type}`,image,new DOMRect(startX-size/2,startY-size/2,size,size),target,300*speed,starts*speed,type);
+   arrival=this.sprite(`${player}:${type}`,image,new DOMRect(startX-size/2,startY-size/2,size,size),target,300*speed,starts*speed,type);
   }
+  gainSound(arrival);
   const label=document.createElement("span");label.textContent=`${value>0?"+":"−"}${Math.abs(value)}`;
   const labelAt=value>0&&type!=="points"&&resource?.visible?resource.rect:rect;
   const start=new DOMRect(labelAt.x+labelAt.width/2-24,labelAt.y+(type==="points"?-8:-16),48,24);

@@ -10,7 +10,7 @@ import {movementDiff,localMotionFrame} from "../../src/app/movement-state";
 import {shieldLayout} from "../../src/game/shields";
 import {step} from "../fixtures/shields";
 
-type Flight={id:string;time:number;duration:number;end:string;x:number;y:number;opacity:string};
+type Flight={id:string;time:number;duration:number;end:string;x:number;y:number;opacity:string;landed?:number};
 type Note={time:number;signal:boolean;volume:number};
 declare global {interface Window {flightAudit:Flight[]; cueAudit:Note[]}}
 
@@ -28,10 +28,13 @@ async function seed(page:Page,game:GameState){
   window.flightAudit=[];window.cueAudit=[];
   const animate=Element.prototype.animate;
   Element.prototype.animate=function(frames,options){
+   const animation=animate.call(this,frames,options);
    if(this instanceof HTMLElement&&this.dataset.flight&&Array.isArray(frames)&&typeof options==="object"){
-    window.flightAudit.push({id:this.dataset.flight,time:performance.now(),duration:Number(options.duration),end:String(frames[1].transform),x:parseFloat(this.style.left),y:parseFloat(this.style.top),opacity:getComputedStyle(this.parentElement!).pointerEvents});
+    const flight:Flight={id:this.dataset.flight,time:performance.now(),duration:Number(options.duration),end:String(frames[1].transform),x:parseFloat(this.style.left),y:parseFloat(this.style.top),opacity:getComputedStyle(this.parentElement!).pointerEvents};
+    window.flightAudit.push(flight);
+    void animation.finished.then(()=>{flight.landed=performance.now();},()=>{});
    }
-   return animate.call(this,frames,options);
+   return animation;
   };
   const Context=window.AudioContext??(window as Window&{webkitAudioContext?:typeof AudioContext}).webkitAudioContext;
   if(!Context){
@@ -88,7 +91,9 @@ test("physical tile acquisition uses measured endpoints, lands, and Undo flies b
  const landing=await capture(page);
  expect(landing.notes[0].signal).toBe(true);
  expect(landing.notes[0].volume).toBeCloseTo(.4);
- expect(landing.notes[0].time-motion!.time).toBeGreaterThanOrEqual(350);
+ const landedAt=landing.flights.find(f=>f.id===tileId)!.landed!;
+ expect(landing.notes[0].time-landedAt).toBeGreaterThanOrEqual(0);
+ expect(landing.notes[0].time-landedAt).toBeLessThan(100);
  await page.getByRole("button",{name:"이전 행동으로",exact:true}).first().click();
  await expect.poll(async()=>(await stored(page)).players[0].storage).not.toContain(tileId);
  expect((await capture(page)).flights.filter(f=>f.id===tileId).map(f=>f.duration)).toEqual([400,300]);
