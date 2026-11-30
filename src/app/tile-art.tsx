@@ -48,7 +48,7 @@ function BaseTileArt({ tile, estate=false, ...props }: { tile: BaseTile; estate?
   const estateHeight=ESTATE_ART_HEIGHT,offset=(estateHeight-standard.vectorHeight)/2,centerWidth=standard.centerIllustrationWidth;
   const palette=animal?animalTiles.palette:asset?.palette??{dark:"#5d5b36",base:terrainPaint[tile.type],light:"#fff7bf"};
   // Every isolated asset shares one square canvas and the same SVG hex geometry.
-  return <svg data-tile-art={tile.id} data-estate-art={estate||undefined} data-baked-tile-frame={bakedFrame?(monastery?"approved-monastery":"approved-beige"):undefined} viewBox={`0 0 100 ${estateHeight}`} aria-hidden="true" focusable="false" data-tile-fallback={failed?(framedSource??candidate):undefined} {...props}>
+  return <svg data-motion-piece={`tile:${tile.id}`} data-tile-art={tile.id} data-estate-art={estate||undefined} data-baked-tile-frame={bakedFrame?(monastery?"approved-monastery":"approved-beige"):undefined} viewBox={`0 0 100 ${estateHeight}`} aria-hidden="true" focusable="false" data-tile-fallback={failed?(framedSource??candidate):undefined} {...props}>
     <defs><clipPath id={clipId}><polygon points={tileHexPoints(bakedFrame?0:TILE_FRAME_INSET)}/></clipPath></defs>
     {!bakedFrame&&<TileFrame palette={palette} surface={animal?[animalTiles.surface,animalTiles.surface,animalTiles.surface]:asset?.surface} layer="backdrop"/>}
     <g clipPath={`url(#${clipId})`}><g transform={`translate(0 ${offset})`}>

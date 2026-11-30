@@ -136,13 +136,25 @@ test('online both seats share bonus art, refresh and authenticated undo restores
    await context.route('**/api/rooms{,/**}',async r=>{const q=r.request(),res=await fetch(server.url+new URL(q.url()).pathname,{method:q.method(),headers:{...q.headers(),host:new URL(server.url).host,origin:server.url},body:q.postData()??undefined});await r.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:Buffer.from(await res.arrayBuffer())});});
    await context.routeWebSocket('**/api/rooms/*/live',ws=>ws.close());
   }
+  for(const context of [page.context(),peer])await context.addInitScript(()=>{
+   document.addEventListener('DOMContentLoaded',()=>{
+    const types=new Set<string>();
+    const animate=Element.prototype.animate;
+    Element.prototype.animate=function(frames,options){
+     if(this instanceof HTMLElement&&this.dataset.flight)types.add(this.dataset.flight);
+     if(this instanceof HTMLElement&&this.dataset.flight)document.body.dataset.confirmedFlights=[...types].join(' ');
+     return animate.call(this,frames,options);
+    };
+   },{once:true});
+  });
   await page.addInitScript(s=>localStorage.setItem('burgundy-online-seat-v1',JSON.stringify(s)),owner);await peer.addInitScript(s=>localStorage.setItem('burgundy-online-seat-v1',JSON.stringify(s)),{id:owner.id,token:guest.token});
   const other=await peer.newPage();await page.goto('/online');await other.goto('/online');await expect(page.locator('main')).toHaveAttribute('data-game-revision',String(g.revision));
   await page.locator('.online-game-settings>summary').click();await page.getByLabel('상단 턴 안내 따라오기',{exact:true}).uncheck();await page.locator('.online-game-settings>summary').click();
   await claim(page,g,true);
   for(const p of [page,other])await expect(p.getByRole('region',{name:'현재 누적 점수'})).toContainText('7번 방패 +5점');
+  await expect(page.locator('body')).toHaveAttribute('data-confirmed-flights',/bonus-completion:0:mine/);
   for(const p of [page,other]){await expect(p.locator('.earned-bonuses [data-estate-bonus-art="mine:5"]')).toHaveCount(1);await expect(p.locator('[data-bonus-stack=mine] [data-bonus-rank=first]')).toHaveCount(0);}
-  await page.reload();await other.reload();for(const p of [page,other])await expect(p.locator('.earned-bonuses [data-estate-bonus-art="mine:5"]')).toHaveCount(1);
+  await page.reload();await other.reload();for(const p of [page,other]){await expect(p.locator('.earned-bonuses [data-estate-bonus-art="mine:5"]')).toHaveCount(1);await expect(p.locator('body')).not.toHaveAttribute('data-confirmed-flights',/.+/);}
   await page.locator('.estate-panel').first().screenshot({path:info.outputPath('online-first-bonus-reconnected.png')});await press(page.getByRole('button',{name:'이전 행동으로',exact:true}));
   for(const p of [page,other]){await expect(p.locator('.earned-bonuses [data-estate-bonus-art]')).toHaveCount(0);await expect(p.locator('[data-bonus-stack=mine] [data-estate-bonus-art]')).toHaveCount(2);}
   expect(JSON.parse(await readFile(file,'utf8')).game.market.bonusTiles).toEqual(g.market.bonusTiles);

@@ -3,6 +3,7 @@ import {PLAYER_PALETTE} from "../game/player-colors";
 import type {StarterMethod,StarterRolls} from "../game/starting-player";
 import type {PlayerColor} from "../game/types";
 import {WhiteDie} from "./white-die";
+import {playCue} from "./game-feedback";
 
 export function StarterMethodSetting({method,onChange}:{method:StarterMethod;onChange:(value:StarterMethod)=>void}){
   return <label>시작 플레이어 결정 방식 <select aria-label="시작 플레이어 결정 방식" value={method} onChange={event=>onChange(event.target.value as StarterMethod)}>
@@ -33,9 +34,10 @@ export function StarterDialog({players,rolls,seat,disabled,error,onRoll,onStart,
       const timer=setTimeout(()=>setRolling(computer),250);
       return ()=>clearTimeout(timer);
     }
+    const stopSound=playCue("dice");
     const frames=setInterval(()=>setFrame(value=>value%6+1),75);
     const end=setTimeout(()=>{roll(rolling);setRolling(null);},450);
-    return ()=>{clearInterval(frames);clearTimeout(end);};
+    return ()=>{clearInterval(frames);clearTimeout(end);stopSound?.();};
   },[computer,disabled,rolling]);
   const winner=rolls.winner;
   return <dialog className="starter-dialog" ref={ref} aria-labelledby={title} onCancel={event=>{event.preventDefault();onClose();}}>

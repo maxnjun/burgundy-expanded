@@ -18,6 +18,6 @@ export function RewardChoiceLabel({id,label,depots=[]}:{id:string;label:string;d
 }
 export function EarnedBonusTiles({player}:{player:PlayerState}){
  if(!player.bonuses.length)return null;
- return <div className="earned-bonuses" aria-label={`${player.name} 획득 영지 완성 보너스`}>{player.bonuses.map(b=><span key={b.id} data-earned-bonus={b.id} title={`${BONUS_NAMES[b.color]} · ${b.rank==="first"?"1위":"2위"} · ${b.points}점`}>
+ return <div className="earned-bonuses" aria-label={`${player.name} 획득 영지 완성 보너스`}>{player.bonuses.map(b=><span key={b.id} data-earned-bonus={b.id} data-motion-piece={`bonus:${b.id}`} title={`${BONUS_NAMES[b.color]} · ${b.rank==="first"?"1위":"2위"} · ${b.points}점`}>
  <EstateBonusArt bonus={b} size={b.rank==='second'?45:60}/></span>)}</div>;
 }

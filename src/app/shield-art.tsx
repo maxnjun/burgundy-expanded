@@ -13,7 +13,7 @@ export function ShieldArt({number,x=0,y=0,numberSize=17,placeholder="—"}: {num
   const {failed,onError}=useImageFailure(src);
   const image=src&&!failed;
   const resource=number===2||number===3?"worker":number===8||number===9||number===19||number===21?"silver":null;
-  return <g data-tile-help={number===null?undefined:`shield:${number}`} data-approved-shield={image?number:undefined} data-resource-shield={!image?resource??undefined:undefined} transform={`translate(${x} ${y})`} fontFamily="Arial, sans-serif" aria-hidden="true">
+  return <g data-motion-piece={number===null?undefined:`shield:${number}`} data-tile-help={number===null?undefined:`shield:${number}`} data-approved-shield={image?number:undefined} data-resource-shield={!image?resource??undefined:undefined} transform={`translate(${x} ${y})`} fontFamily="Arial, sans-serif" aria-hidden="true">
     {image?<><image data-shield-image={number} href={src} x={-SHIELD_ART_SIZE.width/2} y={-SHIELD_ART_SIZE.height/2} width={SHIELD_ART_SIZE.width} height={SHIELD_ART_SIZE.height} preserveAspectRatio="xMidYMid meet" pointerEvents="none" onError={onError}/><rect className="shield-outline" x={-SHIELD_ART_SIZE.width/2} y={-SHIELD_ART_SIZE.height/2} width={SHIELD_ART_SIZE.width} height={SHIELD_ART_SIZE.height} fill="transparent" stroke="transparent" strokeWidth="2"/></>:<>
     <path className="shield-outline" d="M-24-29 Q0-36 24-29 V1 Q24 19 0 31 Q-24 19-24 1Z" fill={number===null?"#c5c7c4":"#f8edcb"} stroke={number===null?"#91968e":"#a17b3e"} strokeWidth="2"/>
     <path d="M-18-24 Q0-29 18-24 V0 Q18 13 0 23 Q-18 13-18 0Z" fill={number===null?"#d8dad5":"#283e4c"} stroke={number===null?"#a8ada4":"#d3b776"}/>

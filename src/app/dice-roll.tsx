@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState,type CSSProperties} from "react";
 import type {DieValue,GameAction,PlayerDie} from "../game/types";
+import {playCue} from "./game-feedback";
 
 type RollKind="round"|"extra";
 type Roll={kind:RollKind;playerId:string};
@@ -20,6 +21,7 @@ export function useDiceRoll(){
   function start(next:Roll,submit?:()=>void|Promise<void>){
     if(current.current)return;
     current.current=next;
+    playCue("dice");
     setRoll(next);
     const finish=()=>{if(current.current===next){current.current=null;setRoll(null);}};
     const elapsed=new Promise<void>(resolve=>setTimeout(resolve,700));

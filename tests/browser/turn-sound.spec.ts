@@ -43,21 +43,24 @@ async function observeAudio(page:Page){
       };
       return;
     }
-    let gain:GainNode;
+    const gains=new WeakMap<AudioContext,GainNode>();
     const createGain=AudioContextClass.prototype.createGain;
     AudioContextClass.prototype.createGain=function(){
-      return gain=createGain.call(this);
+      const gain=createGain.call(this);
+      gains.set(this,gain);
+      return gain;
     };
     const createSource=AudioContextClass.prototype.createBufferSource;
     AudioContextClass.prototype.createBufferSource=function(){
       const source=createSource.call(this),start=source.start.bind(source);
       source.start=(...args:Parameters<AudioBufferSourceNode["start"]>)=>{
         start(...args);
+        if(source.buffer?.sampleRate===22050)return;
         result.starts++;
-        result.volumes.push(Math.round(gain.gain.value*100));
+        result.volumes.push(Math.round((gains.get(this)?.gain.value??0)*100));
         result.hasSignal=source.buffer?.getChannelData(0).some(sample=>Math.abs(sample)>.01)??false;
       };
-      source.addEventListener("ended",()=>result.ended++);
+      source.addEventListener("ended",()=>{if(source.buffer?.sampleRate!==22050)result.ended++;});
       return source;
     };
   });
