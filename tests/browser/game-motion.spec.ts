@@ -34,7 +34,17 @@ async function seed(page:Page,game:GameState){
    return animate.call(this,frames,options);
   };
   const Context=window.AudioContext??(window as Window&{webkitAudioContext?:typeof AudioContext}).webkitAudioContext;
-  if(Context){
+  if(!Context){
+   const play=HTMLMediaElement.prototype.play;
+   HTMLMediaElement.prototype.play=function(){
+    const playback=play.call(this),{muted,src,volume}=this,time=performance.now();
+    if(src.startsWith("blob:")&&!muted)return playback.then(async()=>{
+     const bytes=await (await fetch(src)).arrayBuffer(),pcm=new Int16Array(bytes.slice(44));
+     window.cueAudit.push({time,volume,signal:pcm.some(x=>Math.abs(x)>327)});
+    });
+    return playback;
+   };
+  }else{
    const gains=new WeakMap<AudioContext,GainNode>();
    const createGain=Context.prototype.createGain;
    Context.prototype.createGain=function(){const node=createGain.call(this);gains.set(this,node);return node;};

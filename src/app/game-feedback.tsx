@@ -55,6 +55,10 @@ export type Cue = keyof typeof cues;
 const rewards = new Set<Cue>(["region","color","points","phase","finish"]);
 const last = new Map<Cue,number>();
 const buffers = new Map<Cue,AudioBuffer>();
+const waves=new Map<Cue,string>();
+const rate=22050;
+type MediaChannel={element:HTMLAudioElement;ready:boolean;priming:boolean;pending?:{cue:Cue;preview:boolean;at:number}};
+const media:MediaChannel[]=[];
 let audio:AudioContext|undefined;
 let mixer:GainNode|undefined;
 let priorityUntil = 0;
@@ -63,6 +67,7 @@ export const masterSoundGain = () => feedbackPreference().enabled ? feedbackPref
 
 export function prioritizeTurnSound(){
   priorityUntil = performance.now()+350;
+  for(const channel of media)if(!channel.element.paused)channel.element.volume*=.2;
   if(!audio||!mixer)return;
   const now=audio.currentTime;
   mixer.gain.cancelScheduledValues(now);
@@ -75,7 +80,21 @@ export function unlockFeedback(event:Event){
   if(!event.isTrusted || !masterSoundGain()) return;
   try {
     const Context = window.AudioContext ?? (window as Window & {webkitAudioContext?:typeof AudioContext}).webkitAudioContext;
-    if(!Context)return;
+    if(!Context){
+      while(media.length<2)media.push({element:new Audio(),ready:false,priming:false});
+      for(const channel of media){
+        if(channel.ready||channel.priming)continue;
+        const {element}=channel;
+        channel.priming=true;
+        element.src=wave("trade");element.muted=true;
+        void element.play().then(()=>{
+          element.pause();channel.ready=true;
+          const pending=channel.pending;delete channel.pending;
+          if(pending&&performance.now()-pending.at<500)playCue(pending.cue,pending.preview);
+        }).catch(()=>{}).finally(()=>{channel.priming=false;});
+      }
+      return;
+    }
     if(!audio){
       audio=new Context();
       mixer=audio.createGain();
@@ -85,13 +104,9 @@ export function unlockFeedback(event:Event){
   } catch { /* Browser audio availability never blocks a game action. */ }
 }
 
-function soundBuffer(context:AudioContext, cue:Cue){
-  const cached = buffers.get(cue);
-  if(cached)return cached;
+function samples(cue:Cue){
   const notes:readonly Note[] = cues[cue];
-  const rate=22050;
-  const buffer=context.createBuffer(1,Math.ceil(Math.max(...notes.map(([start,decay])=>start+decay))*rate),rate);
-  const out=buffer.getChannelData(0);
+  const out=new Float32Array(Math.ceil(Math.max(...notes.map(([start,decay])=>start+decay))*rate));
   let seed=29;
   for(const [start,length,pitch,strength,timbre] of notes){
     const offset=Math.round(start*rate);
@@ -109,20 +124,47 @@ function soundBuffer(context:AudioContext, cue:Cue){
       out[offset+i]+=strength*fade*texture;
     }
   }
-  buffers.set(cue,buffer);
-  return buffer;
+  return out;
+}
+
+function wave(cue:Cue){
+  const previous=waves.get(cue);
+  if(previous)return previous;
+  const pcm=samples(cue),bytes=new ArrayBuffer(44+pcm.length*2),header=new DataView(bytes);
+  const word=(offset:number,text:string)=>{for(let i=0;i<text.length;i++)header.setUint8(offset+i,text.charCodeAt(i));};
+  word(0,"RIFF");header.setUint32(4,bytes.byteLength-8,true);word(8,"WAVEfmt ");header.setUint32(16,16,true);
+  header.setUint16(20,1,true);header.setUint16(22,1,true);header.setUint32(24,rate,true);header.setUint32(28,rate*2,true);
+  header.setUint16(32,2,true);header.setUint16(34,16,true);word(36,"data");header.setUint32(40,pcm.length*2,true);
+  for(let i=0;i<pcm.length;i++)header.setInt16(44+i*2,Math.max(-1,Math.min(1,pcm[i]))*32767,true);
+  const url=URL.createObjectURL(new Blob([bytes],{type:"audio/wav"}));
+  waves.set(cue,url);
+  return url;
 }
 
 export function playCue(cue:Cue,preview=false):(()=>void)|undefined {
   const p=feedbackPreference(), reward=rewards.has(cue), master=masterSoundGain();
-  if(!audio || !mixer || audio.state!=="running" || !master || !p.actionVolume || !(reward?p.rewards:p.actions) || document.hidden)return;
+  if(!master || !p.actionVolume || !(reward?p.rewards:p.actions) || document.hidden)return;
   const now=performance.now();
   if(!preview && now-(last.get(cue)??-Infinity)<(cue==="goods"?55:145))return;
+  const level=master*p.actionVolume/100*(now<priorityUntil?.48:1);
+  if(!audio||!mixer){
+    const channel=media[Number(reward)];
+    if(!channel)return;
+    if(!channel.ready){if(channel.priming)channel.pending={cue,preview,at:now};return;}
+    last.set(cue,now);
+    const {element}=channel;
+    element.src=wave(cue);element.volume=level;element.muted=false;
+    void element.play().catch(()=>{channel.ready=false;});
+    return ()=>element.pause();
+  }
+  if(audio.state!=="running")return;
   last.set(cue,now);
   try {
     const source=audio.createBufferSource(), volume=audio.createGain();
-    source.buffer=soundBuffer(audio,cue);
-    volume.gain.value=master*p.actionVolume/100*(now<priorityUntil?.48:1);
+    let buffer=buffers.get(cue);
+    if(!buffer){const pcm=samples(cue);buffer=audio.createBuffer(1,pcm.length,rate);buffer.getChannelData(0).set(pcm);buffers.set(cue,buffer);}
+    source.buffer=buffer;
+    volume.gain.value=level;
     source.connect(volume);
     volume.connect(mixer);
     source.onended=()=>{source.disconnect();volume.disconnect();};
@@ -141,6 +183,7 @@ export function FeedbackSettings(){
       mixer.gain.cancelScheduledValues(now);
       mixer.gain.setTargetAtTime(saved.enabled&&saved.volume&&saved.actionVolume?1:0,now,.015);
     }
+    for(const [index,channel] of media.entries())if(!saved.enabled||!saved.volume||!saved.actionVolume||!(index?saved.rewards:saved.actions))channel.element.pause();
     for(const notify of listeners)notify();
   }
   return <div className="feedback-settings" role="group" aria-label="이동 애니메이션 및 효과음">
