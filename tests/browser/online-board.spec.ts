@@ -1,3 +1,4 @@
+import {purchaseTile} from './purchase-gesture';
 import {test,expect,type Route,type Locator} from "@playwright/test";
 import {readFile,writeFile} from "node:fs/promises";
 import {join} from "node:path";
@@ -42,7 +43,7 @@ test("online shared game board retains depot geometry, expansion rail and direct
   const undo=async()=>{await page.getByRole("button",{name:"이전 행동으로",exact:true}).click();await expect.poll(async()=>(await view()).players[0].storage).toEqual(initial.players[0].storage);await expect.poll(async()=>(await view()).dice).toEqual(initial.dice);};
   const take=initial.actions.find(a=>a.action.type==="use-die"&&a.action.intent.kind==="take-tile")!;if(take.action.type!=="use-die"||take.action.intent.kind!=="take-tile")throw Error("No depot target");
   await activate(page.getByLabel("온라인 주사위 1",{exact:true}));await activate(board.locator(`[data-tile-id="${take.action.intent.tileId}"]`));await expect.poll(async()=>(await view()).players[0].storage).toContain(take.action.intent.tileId);await undo();
-  const black=initial.actions.find(a=>a.action.type==="buy-black-tile"&&initial.blackDepot.includes(a.action.tileId))!;if(black.action.type!=="buy-black-tile")throw Error("No purchase target");await page.getByLabel("보드에서 은화 구매 선택",{exact:true}).check();await activate(board.locator(`[data-tile-id="${black.action.tileId}"]`));await expect.poll(async()=>(await view()).players[0].silver).toBe(8);await expect(guest.locator(`[data-black-depot] [data-tile-id="${black.action.tileId}"]`)).toHaveCount(0);await undo();
+  const black=initial.actions.find(a=>a.action.type==="buy-black-tile"&&initial.blackDepot.includes(a.action.tileId))!;if(black.action.type!=="buy-black-tile")throw Error("No purchase target");await purchaseTile(board.locator(`[data-tile-id="${black.action.tileId}"]`));await expect.poll(async()=>(await view()).players[0].silver).toBe(8);await expect(guest.locator(`[data-black-depot] [data-tile-id="${black.action.tileId}"]`)).toHaveCount(0);await undo();
   await activate(page.getByLabel("온라인 주사위 1",{exact:true}));const vine=side.locator('[data-vine-supply-kind="depot"] button:enabled').first();await activate(vine);await expect.poll(async()=>(await view()).players[0].vineyardReserve?.length).toBe(1);await expect(guest.locator('[data-vine-supply-kind="depot"] [data-vine-tile="empty"]')).toHaveCount(1);await page.reload();await expect(side.locator('[data-vine-supply-kind="depot"] [data-vine-tile="empty"]')).toHaveCount(1);
   await page.locator(".online-estates .trade-route-panel").first().getByRole("button",{name:"전체 무역로 펼치기",exact:true}).click();await expect(page.locator(".online-estates .trade-route-panel").first().locator("[data-trade-card]")).toHaveCount(5);
  }finally{await peer.close();await server.close();}

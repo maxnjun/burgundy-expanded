@@ -43,9 +43,14 @@ export function createActionLog(before:GameState,after:GameState,action:GameActi
  const p=before.players.find(p=>p.id===action.playerId)!,next=after.players.find(other=>other.id===p.id)!;
  const delta=([['승점',next.victoryPoints-p.victoryPoints],['은화',next.silver-p.silver],['일꾼',next.workers-p.workers]] as const).filter(([,n])=>n!==0).map(([name,n])=>`${name} ${n>0?'+':''}${n}`);
  if(before.status!=="finished"&&after.status==="finished")for(const score of after.finalScores??[]){
+  const finalPlayer=after.players.find(player=>player.id===score.playerId)!;
+  const name=score.playerId===p.id?"":`${finalPlayer.name} · `;
+  for(const [category,label,count] of [["remaining-workers","일꾼",finalPlayer.workers],["remaining-silver","은화",finalPlayer.silver]] as const){
+   const entry=score.finalAdditions.find(e=>e.category===category);
+   if(entry)delta.push(`${name}남은 ${label} ${count}개 +${entry.points}점`);
+  }
   const bonus=score.finalAdditions.find(e=>e.id===`final:${score.playerId}:shield-7-color-bonuses`);
   if(bonus){
-   const name=score.playerId===p.id?"":`${after.players.find(player=>player.id===score.playerId)!.name} · `;
    delta.push(`${name}${bonus.source.section} +${bonus.points}점`);
   }
  }

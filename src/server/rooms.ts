@@ -1,6 +1,6 @@
 import {purchaseBlocked} from '../game/purchases';
 import {monasteryNumbers} from '../game/core/state';
-import {shieldSevenForecast} from '../game/core/phases';
+import {finalScoreForecast,shieldSevenForecast} from '../game/core/phases';
 import {PLAYER_COLORS,isPlayerColor,playerColorKey} from "../game/player-colors";
 import {roomChanged} from "./room-events";
 import {serverRelease} from "./release";
@@ -25,7 +25,7 @@ import { shieldLayout, type ShieldLayout } from "../game/shields";
 import { directCost } from "../game/direct-actions";
 import { parseSavedGame } from "../game/save";
 import type { GameAction, GameState, PlayerState, Tile } from "../game/types";
-import {beginHistory,recordTurnAction,undoTurn,canUndoTurn,turnKey,type TurnHistory} from "../game/turn-history";
+import {beginHistory,recordTurnAction,undoTurn,canUndoTurn,phaseUndoOwner,turnKey,type TurnHistory} from "../game/turn-history";
 import {restoreTurnHistory} from "../game/turn-history-cache";
 import {startingCastleCells} from "../game/starting-castles";
 import {applyStarterRoll,prepareStarterRolls,setStartingPlayer,validStarterRolls,type StarterRolls} from "../game/starting-player";
@@ -47,7 +47,7 @@ interface StoredRoom { requests?:Receipt[];history?:TurnHistory;undoBarrier?:str
 export type OnlineUndoAction={type:"undo-turn"|"undo-action";playerId:string};
 export interface RoomView {
   customRules?:true;tileReservations?:GameState["tileReservations"];regionRefunds?:Record<string,readonly ScoreEntry[]>;
-  shieldForecast?:ReturnType<typeof shieldSevenForecast>;
+  shieldForecast?:ReturnType<typeof shieldSevenForecast>;forecast?:ReturnType<typeof finalScoreForecast>;
   purchase?:{used:boolean;monasterySix:boolean};
   discardedTiles?:GameState["discardedTiles"];
   commonBoard:{marketRecipeId:GameState["config"]["marketRecipeId"];orderTrack:GameState["turn"]["orderTrack"];phaseGoodsCounts:Record<GameState["turn"]["phase"],number>;roundGoodsCount:number;revealedGoods?:readonly (import("../game/types").GoodsTile|null)[];bonusTiles:GameState["market"]["bonusTiles"]};
@@ -252,7 +252,10 @@ export class RoomStore {
     if(before.random.cursor!==room.game.random.cursor){room.history=beginHistory(room.game,room.logs);room.undoBarrier="새 무작위 결과가 공개된 행동 이전으로는 되돌릴 수 없습니다.";}
     else {room.history=recordTurnAction(room.history??beginHistory(before,previousLogs),before,room.game,action as GameAction,previousLogs,room.logs,automatic);if(room.history.start)delete room.undoBarrier;}
     // Dice become public before the first player's undo checkpoint is established.
-    if(turnKey(before)!==turnKey(room.game)){room.history=beginHistory(room.game,room.logs,true);delete room.undoBarrier;}
+    if(turnKey(before)!==turnKey(room.game)&&!phaseUndoOwner(room.history,room.game)){
+      room.history=beginHistory(room.game,room.logs,true);
+      delete room.undoBarrier;
+    }
     // Dead optional effects settle in the same save and create no undo checkpoint.
     for(let skipped=automaticBuildingAction(room.game);skipped;skipped=automaticBuildingAction(room.game)){
       const settled=applyCoreAction(room.game,skipped);
@@ -265,15 +268,18 @@ export class RoomStore {
     if(advance){
       const settled=applyCoreAction(room.game,advance);
       if(settled.ok){
-        room.logs=[createActionLog(room.game,settled.value.state,advance),...room.logs].slice(0,60);
+        const beforeAdvance=room.game, logsBeforeAdvance=room.logs;
+        room.logs=[createActionLog(beforeAdvance,settled.value.state,advance),...room.logs].slice(0,60);
         room.game=settled.value.state;
-        room.history=beginHistory(room.game,room.logs);
+        room.history=recordTurnAction(room.history??beginHistory(beforeAdvance,logsBeforeAdvance),beforeAdvance,room.game,advance,logsBeforeAdvance,room.logs,true);
         delete room.undoBarrier;
       }
     }
     room.updatedAt=Date.now();await this.write(room);return this.publicView(room,seat);
   });}
   private undoReason(room:StoredRoom,playerId:string,kind:"turn"|"action"){
+    const owner=room.history&&phaseUndoOwner(room.history,room.game);
+    if(owner===playerId&&kind==="action")return "";
     if(room.game.turn.activePlayerId!==playerId)return "현재 내 차례의 행동만 되돌릴 수 있습니다.";
     if(room.game.status==="setup")return room.startingPreview?"":"취소할 시작 성 임시 배치가 없습니다.";
     if(room.history&&canUndoTurn(room.history,room.game,kind))return "";
@@ -355,6 +361,6 @@ export class RoomStore {
     const layout=shieldLayout(s);
     const shields=layout?{format:layout.format,effectsActive:layout.effectsActive,slots:layout.slots,mounted:layout.mounted,removed:layout.removed,rules:layout.rules}:null;
     const automatic=automaticAction(s,engineActions);
-    return {shieldForecast:shieldSevenForecast(s),customRules:s.config.customRules,regionRefunds:s.config.customRules?Object.fromEntries(s.players.map(p=>[p.id,s.scoreLedger[p.id].filter(e=>e.category==="region-refund")])):undefined,tileReservations:s.tileReservations,purchase:{used:purchaseBlocked(s,s.players[seat].id),monasterySix:monasteryNumbers(s,s.players[seat]).includes(6)},discardedTiles:s.discardedTiles??[],commonBoard:{marketRecipeId:s.config.marketRecipeId,orderTrack:s.turn.orderTrack,phaseGoodsCounts:{A:s.market.phaseGoods.A.length,B:s.market.phaseGoods.B.length,C:s.market.phaseGoods.C.length,D:s.market.phaseGoods.D.length,E:s.market.phaseGoods.E.length},roundGoodsCount:s.market.roundGoods.length,revealedGoods:publicPhaseGoods(s),bonusTiles:s.market.bonusTiles},undo:{turnReason:this.undoReason(room,s.players[seat].id,"turn"),actionReason:this.undoReason(room,s.players[seat].id,"action")},...(room.startingPreview?{startingPreview:room.startingPreview}:{}),release:serverRelease(),...(room.lobby?{lobby:{...room.lobby,capacity:2}}:{}),automaticChoice:automatic&&actions.some(x=>JSON.stringify(x.action)===JSON.stringify(automatic))?automatic:null,castleAction:isCastleAction(s),guidance:actionGuidance(s,actions.map(a=>a.action)),boardDraft:room.draft?{version:1,seats:room.draft.seats}:null,fortressScores:Object.fromEntries(s.players.map(p=>[p.id,s.scoreLedger[p.id].filter(e=>e.id.startsWith("fortress:"))])),shields,vineyards:s.vineyards?{...s.vineyards,bag:[]}:undefined,tradeRoutes:s.tradeRoutes,finalScores:s.finalScores,id:room.id,revision:s.revision,seat:s.players[seat].id,stage:s.turn.stage,phase:s.turn.phase,round:s.turn.round,status:s.status,activePlayerId:s.turn.activePlayerId,players:s.players,tiles:Object.fromEntries([...visible].map(id=>[id,s.tiles[id]])),depots:s.market.numberedDepots,blackDepot:s.market.blackDepot,inns:s.market.inns,dice:s.dice,actions,logs:room.logs,joined:!!room.tokens[1],winnerIds:ending.ok&&ending.value.ended?ending.value.winnerIds:[]};
+    return {shieldForecast:shieldSevenForecast(s),forecast:finalScoreForecast(s),customRules:s.config.customRules,regionRefunds:s.config.customRules?Object.fromEntries(s.players.map(p=>[p.id,s.scoreLedger[p.id].filter(e=>e.category==="region-refund")])):undefined,tileReservations:s.tileReservations,purchase:{used:purchaseBlocked(s,s.players[seat].id),monasterySix:monasteryNumbers(s,s.players[seat]).includes(6)},discardedTiles:s.discardedTiles??[],commonBoard:{marketRecipeId:s.config.marketRecipeId,orderTrack:s.turn.orderTrack,phaseGoodsCounts:{A:s.market.phaseGoods.A.length,B:s.market.phaseGoods.B.length,C:s.market.phaseGoods.C.length,D:s.market.phaseGoods.D.length,E:s.market.phaseGoods.E.length},roundGoodsCount:s.market.roundGoods.length,revealedGoods:publicPhaseGoods(s),bonusTiles:s.market.bonusTiles},undo:{turnReason:this.undoReason(room,s.players[seat].id,"turn"),actionReason:this.undoReason(room,s.players[seat].id,"action")},...(room.startingPreview?{startingPreview:room.startingPreview}:{}),release:serverRelease(),...(room.lobby?{lobby:{...room.lobby,capacity:2}}:{}),automaticChoice:automatic&&actions.some(x=>JSON.stringify(x.action)===JSON.stringify(automatic))?automatic:null,castleAction:isCastleAction(s),guidance:actionGuidance(s,actions.map(a=>a.action)),boardDraft:room.draft?{version:1,seats:room.draft.seats}:null,fortressScores:Object.fromEntries(s.players.map(p=>[p.id,s.scoreLedger[p.id].filter(e=>e.id.startsWith("fortress:"))])),shields,vineyards:s.vineyards?{...s.vineyards,bag:[]}:undefined,tradeRoutes:s.tradeRoutes,finalScores:s.finalScores,id:room.id,revision:s.revision,seat:s.players[seat].id,stage:s.turn.stage,phase:s.turn.phase,round:s.turn.round,status:s.status,activePlayerId:s.turn.activePlayerId,players:s.players,tiles:Object.fromEntries([...visible].map(id=>[id,s.tiles[id]])),depots:s.market.numberedDepots,blackDepot:s.market.blackDepot,inns:s.market.inns,dice:s.dice,actions,logs:room.logs,joined:!!room.tokens[1],winnerIds:ending.ok&&ending.value.ended?ending.value.winnerIds:[]};
   }
 }

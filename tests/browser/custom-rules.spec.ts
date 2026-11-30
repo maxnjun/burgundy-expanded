@@ -1,3 +1,4 @@
+import {purchaseTile} from './purchase-gesture';
 import {assetUrl} from '../../src/app/runtime-assets';
 import {test,expect,type Page,type Locator} from '@playwright/test';
 import {readFile,writeFile} from 'node:fs/promises';
@@ -82,10 +83,10 @@ test('shield 21 purchase pays only the bank and shield 19 discard pays two silve
  await load(page,game);
  const purchase=page.locator('.custom-board-actions details').filter({hasText:'방패 21번 · 상대 저장고 구매'});
  await press(purchase.locator('summary'));
- await press(purchase.getByRole('button',{name:/왕실B의 .* 선택/}));
+ await press(purchase.getByRole('button',{name:/왕실B의 .* 구매/}));
  await expect(purchase.getByText('은화 2개를 공용 은행에 지불합니다. 판매자 보상은 없습니다.')).toBeVisible();
  await purchase.screenshot({path:info.outputPath('shield-21-bank-payment.png')});
- await press(purchase.getByRole('button',{name:'구매 확정',exact:true}));
+ await purchaseTile(purchase.getByRole('button',{name:/왕실B의 .* 구매/}));
  await expect.poll(async()=> (await current(page)).players.map(p=>p.silver)).toEqual([28,30]);
  expect((await current(page)).players[1].storage).not.toContain(tileId);
  await expect(purchase).toHaveCount(0);
@@ -330,8 +331,7 @@ test('shield 20 reserves a board tile and 21 purchases a chosen rival tile',asyn
  await press(mark);await expect(mark.locator('[data-reserved-by="seat-1"]')).toHaveCount(1);
  if(info.project.name==='desktop-1280')await mark.screenshot({path:info.outputPath('reserved-tile.png')});
  await press(page.getByText('방패 21번 · 상대 저장고 구매',{exact:true}));
- await press(page.getByRole('button',{name:/왕실B의 광산 선택/}));
- await press(page.getByRole('button',{name:'구매 확정',exact:true}));
+ await purchaseTile(page.getByRole('button',{name:/왕실B의 광산 구매/}));
  await expect.poll(async()=>(await current(page)).players[0].storage).toContain(rival.tileId);
  expect((await current(page)).players[1].silver).toBe(game.players[1].silver);
 });

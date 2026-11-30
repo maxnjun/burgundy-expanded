@@ -1,4 +1,6 @@
 import type {ScoreBreakdown,ScoreEntry} from "./types";
+export const FINAL_RESOURCE_POINTS={worker:1,silver:2} as const;
+export const finalResourceRule="종료 시 일꾼 1개당 1점, 은화 1개당 2점";
 export interface ScoreRow {id:string;label:string;points:number;}
 const labels:Record<string,string>={livestock:"가축 점수",building:"건물 효과","region-size":"지역 크기","phase-bonus":"지역 완성 단계 보너스","color-bonus":"색상 전체 완성","goods-sale":"상품 판매","remaining-goods":"남은 상품","remaining-silver":"남은 은화","remaining-workers":"남은 일꾼",monastery:"수도원",extension:"기타 확장"};
 function label(e:ScoreEntry){

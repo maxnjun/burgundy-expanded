@@ -9,6 +9,7 @@ import { drawSupplyTile } from "./supply";
 import { monasteryNumbers, orderedPlayers, validateCoreState } from "./state";
 import { MONASTERY_BUILDINGS } from "./monasteries";
 import { officialMarketRecipe } from "../market-recipes";
+import { FINAL_RESOURCE_POINTS } from "../score-summary";
 
 type Mutable<T, D extends unknown[] = []> = D["length"] extends 8 ? T : T extends object ? { -readonly [K in keyof T]: Mutable<T[K], [...D, 0]> } : T;
 const fail = (message: string): EngineResult<never> => ({ ok: false, issues: [{ code: "incomplete-catalog", message }] });
@@ -23,8 +24,8 @@ export function finalScore(state: GameState, player: PlayerState): EngineResult<
   const additions: ScoreEntry[] = [];
   const add = (category: ScoreEntry["category"], points: number, suffix: string) => additions.push({ id: `final:${player.id}:${suffix}`, category, points, source: suffix.startsWith("shield-")?{document:"special-edition-rulebook",pages:[18],section:"Shield final scoring"}:source,...(suffix.startsWith("shield-")?{extensionId:"shields" as const}:{}) });
   add("remaining-goods", player.goods.reduce((n, g) => n + g.tiles.length, 0), "goods");
-  add("remaining-silver", player.silver, "silver");
-  add("remaining-workers", Math.floor(player.workers / 2), "workers");
+  add("remaining-silver", player.silver * FINAL_RESOURCE_POINTS.silver, "silver");
+  add("remaining-workers", player.workers * FINAL_RESOURCE_POINTS.worker, "workers");
   for (const n of monks) {
     let points = 0;
     if (n === 15) points = new Set(player.soldGoods.map(g => g.type)).size * 2;
@@ -53,6 +54,14 @@ export function shieldSevenForecast(state:GameState):{playerId:string;total:numb
   if(!owner)return;
   const score=finalScore(state,owner);
   if(score.ok)return {playerId:owner.id,total:score.value.total};
+}
+
+export function finalScoreForecast(state:GameState):Record<string,number>|undefined{
+ if(state.status!=="playing")return;
+ return Object.fromEntries(state.players.flatMap(player=>{
+  const score=finalScore(state,player);
+  return score.ok?[[player.id,score.value.total]]:[];
+ }));
 }
 
 export function checkCoreGameEnd(state: GameState): EngineResult<GameEndResult> {

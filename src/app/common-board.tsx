@@ -9,6 +9,8 @@ import {tileHelpId} from "../game/tile-help";
 
 import {GoodsSpace,type GoodsOption} from "./goods-space";
 import type {ShipGoodsGuideData} from "./ship-goods-guide";
+import {VictoryShield} from "./victory-shield";
+import {PHASE_COMPLETION_POINTS} from "../game/core/fortress-lines";
 import { ResourceGlyph,WorkerCostGlyph } from "./resource-icon";
 import { InnStack } from "./inn-stack";
 import {shieldSlotCount,type ShieldLayout} from "../game/shields";
@@ -66,7 +68,7 @@ type CommonBoardState = Pick<GameState,"revision"|"tiles"|"players"|"dice"|"vine
 };
 
 export function CommonBoard({quickPurchase,game,selectedTileId,onSelect,titleFor,zoom,onZoom,actionFor,shieldSelection,showCosts,goodsOptions,goodsGuide,goodsDepot,onGoods,onGoodsSelecting,shields,costFor,fit=false,tools}: {
-  game:CommonBoardState;selectedTileId:string|null;onSelect:(id:string)=>void;titleFor:(id:string)=>string;
+  game:CommonBoardState;selectedTileId:string|null;onSelect:(id:string,keyboard?:boolean)=>void;titleFor:(id:string)=>string;
   zoom:number;onZoom:(zoom:number)=>void;showCosts:boolean;actionFor:(id:string)=>GameAction|null;
   goodsOptions?:(depot:number)=>readonly GoodsOption[];goodsGuide?:ShipGoodsGuideData;goodsDepot?:number|null;
   onGoods?:(a:GameAction)=>void;onGoodsSelecting?:(depot:number)=>void;
@@ -77,7 +79,7 @@ export function CommonBoard({quickPurchase,game,selectedTileId,onSelect,titleFor
 
 }) {
   const [shieldPages,setShieldPages]=useState<Record<number,number>>({});
-  const selected = (id:string,x:number,y:number,width=53,label=titleFor(id)) => <g key={id} data-tile-id={id} data-quick-purchase={quickPurchase||undefined} data-tile-help={tileHelpId(game.tiles[id])} role="button" tabIndex={0} aria-label={label} aria-disabled={!actionFor(id)} aria-pressed={selectedTileId===id} className={`supply-art-tile ${actionFor(id)?"direct-legal":"direct-unavailable"}`} onClick={()=>onSelect(id)} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();onSelect(id);}}}>
+  const selected = (id:string,x:number,y:number,width=53,label=titleFor(id)) => <g key={id} data-tile-id={id} data-quick-purchase={quickPurchase||undefined} data-tile-help={tileHelpId(game.tiles[id])} role="button" tabIndex={0} aria-label={label} aria-disabled={!actionFor(id)} aria-pressed={selectedTileId===id} className={`supply-art-tile ${actionFor(id)?"direct-legal":"direct-unavailable"}`} onClick={()=>onSelect(id)} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();onSelect(id,true);}}}>
     <title>{`${label}${!actionFor(id)?game.turn.pendingChoice?" · 현재 효과에서 선택할 수 없는 타일입니다.":" · 주사위 선택, 일꾼 및 보관 공간을 확인하세요.":" · 클릭하면 획득합니다."}${game.tiles[id].back==="black" ? " · 검은 뒷면" : ""}`}</title>
     <polygon data-tile-shadow="true" points={hex(x,y+2,width)} fill="#53351e" fillOpacity=".18" pointerEvents="none" aria-hidden="true"/>
     <TileArt tile={game.tiles[id]} x={x-width/2} y={y-width/Math.sqrt(3)} width={width} height={width*2/Math.sqrt(3)}/>
@@ -133,15 +135,15 @@ export function CommonBoard({quickPurchase,game,selectedTileId,onSelect,titleFor
             </g>;})}
         </g>;})}
       <g data-phase-goods-content="true">
-      <path d={`M${layout.panels.left+1} 118H${layout.panels.left+panelWidth-1}`} stroke="#c6ba8f" strokeWidth="1"/>
-      <text x="60" y="44" className="common-small">단계 · 지역 완성 추가 점수</text>
+      <path d={`M${layout.panels.left+1} 124H${layout.panels.left+panelWidth-1}`} stroke="#c6ba8f" strokeWidth="1"/>
+      <text x="60" y="50" className="common-small">단계 · 지역 완성 추가 점수</text>
       {(["A","B","C","D","E"] as const).map((phase,i)=><g key={phase} data-phase-score={phase}>
-        <rect x={59+i*66} y="52" width="32" height="54" rx="13" fill={game.turn.phase===phase ? "#fff8dd" : "#e0d9b0"} stroke={game.turn.phase===phase ? "#826b3d" : "#c0b68d"}/>
-        <text x={75+i*66} y="71" className="common-phase">{phase}</text><path d={`M${64+i*66} 78h22v17l-11 7-11-7z`} fill="#a64736"/><text x={75+i*66} y="93" textAnchor="middle" fontSize="14" fill="#fff1c7">{10-i*2}</text>
-        <text x={75+i*66} y="113" textAnchor="middle" className="common-small">{phase===game.turn.phase ? "현재" : `${game.market.phaseGoods[phase].length}개`}</text>
+        <rect x={59+i*66} y="58" width="32" height="54" rx="13" fill={game.turn.phase===phase ? "#fff8dd" : "#e0d9b0"} stroke={game.turn.phase===phase ? "#826b3d" : "#c0b68d"}/>
+        <text x={75+i*66} y="77" className="common-phase">{phase}</text>
+        <VictoryShield points={PHASE_COMPLETION_POINTS[phase]} x={62+i*66} y={83}/>
       </g>)}
-      <g data-round-goods="true"><text x="60" y="143" className="common-small">라운드 상품 · 공급 완료 / 다음 공급</text>
-      {Array.from({length:5},(_,i)=>{const waiting=i>=5-game.market.roundGoods.length,goods=waiting?((game.market.revealedGoods??game.market.revealedPhaseGoods?.[game.turn.phase])?.[i]??game.market.roundGoods[i-(5-game.market.roundGoods.length)]):null;return <g key={i} data-round-supply={i+1} data-supplied={!waiting}><rect x={55+i*66} y="149" width="54" height="68" rx="5" fill={game.turn.round===i+1?"#f4dda1":"none"} stroke={game.turn.round===i+1?"#9b7135":"none"}/><text x={82+i*66} y="211" textAnchor="middle" fontSize="9" fill="#665035">{i+1}R{waiting?" 대기":" 공급완료"}</text>{goods ? <GoodsArt data-motion-piece={`round-goods:${goods.id}`} value={goods.type} x={56+i*66} y={150} width="52" height="52"/> : waiting ? <GoodsBackArt x={56+i*66} y={150} width="52" height="52" aria-label="미공개 라운드 상품"/> : <rect x={56+i*66} y={150} width="52" height="52" rx="2" fill="#e3dec0" stroke="#c6bb93" strokeDasharray="3 3"/>}</g>;})}
+      <g data-round-goods="true" aria-label="라운드 상품">
+      {Array.from({length:5},(_,i)=>{const waiting=i>=5-game.market.roundGoods.length,goods=waiting?((game.market.revealedGoods??game.market.revealedPhaseGoods?.[game.turn.phase])?.[i]??game.market.roundGoods[i-(5-game.market.roundGoods.length)]):null;return <g key={i} data-round-supply={i+1} data-supplied={!waiting}><rect x={55+i*66} y="149" width="54" height="65" rx="5" fill={game.turn.round===i+1?"#f4dda1":"none"} stroke={game.turn.round===i+1?"#9b7135":"none"}/><text x={82+i*66} y="212" textAnchor="middle" fontSize="9" fill="#665035">{i+1}R</text>{goods ? <GoodsArt data-motion-piece={`round-goods:${goods.id}`} value={goods.type} x={56+i*66} y={150} width="52" height="52"/> : waiting ? <GoodsBackArt x={56+i*66} y={150} width="52" height="52" aria-label="미공개 라운드 상품"/> : <rect x={56+i*66} y={150} width="52" height="52" rx="2" fill="#e3dec0" stroke="#c6bb93" strokeDasharray="3 3"/>}</g>;})}
       </g></g>
       <g data-turn-order-content="true"><text x={trackStart-5} y="44" className="common-small">선박 순서 트랙 · 앞 →</text>
       {trackPositions.map(position=>{const x=trackStart+position*trackWidth/(trackPositions.length-1);const space=game.turn.orderTrack.find(s=>s.position===position);return <g key={position}><circle cx={x} cy="82" r="12" fill="#fff9df" stroke="#b7ab83"/><text x={x} y="86" textAnchor="middle" fontSize="9" fill="#918465">{position}</text>{space && [...space.players].reverse().map(id=>{const player=game.players.find(p=>p.id===id)!;const j=space.players.indexOf(id);return <circle key={id} cx={x} cy={82-(space.players.length-1-j)*4} r="9" fill={playerPaint(player).fill} stroke="#f4e5b5"><title>{`${player.name} · 위치 ${position} · 위에서 ${j+1}번째`}</title></circle>;})}</g>;})}
@@ -162,7 +164,7 @@ export function CommonBoard({quickPurchase,game,selectedTileId,onSelect,titleFor
         {game.market.blackDepot.map((id,i)=>{const [x,y]=blackSlots[i];return <g key={`black-${i}`}><polygon data-black-space={i} points={hex(x,y)} fill="#393b30" stroke="none"/>{id ? selected(id,x,y,tileWidth,`검은 공급처 ${titleFor(id)}`) : <polygon points={hex(x,y,50)} fill="none" stroke="#898168" strokeDasharray="3 3"/>}</g>;})}
       </g>
       <g data-region-score-panel="true" transform={`translate(${layout.panels.left} ${layout.panels.bottom})`}>
-        <ScorePages player={game.players.find(p=>p.id===game.turn.activePlayerId)??game.players[0]} vineyards={game.vineyards} label="공용 점수판" width={panelWidth}/>
+        <ScorePages player={game.players.find(p=>p.id===game.turn.activePlayerId)??game.players[0]} vineyards={game.vineyards} label="공용 점수판" width={panelWidth} shields/>
       </g>
       <g data-color-bonuses="true" transform={`translate(${rightPanelX} ${layout.panels.bottom})`}>
         {(["castle","mine","ship","livestock","building","monastery"] as const).map((type,i)=>{

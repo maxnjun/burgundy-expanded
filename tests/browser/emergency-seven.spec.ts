@@ -1,3 +1,4 @@
+import {purchaseTile} from './purchase-gesture';
 import {test,expect,type Page,type Locator} from '@playwright/test';
 import {readFile,writeFile,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -26,11 +27,11 @@ async function load(p:Page,s:GameState,hotseat=false){
 
 test('single selects, double buys once, purchase panel stays open and undo restores resources',async({page},info)=>{
  const s=monasterySixFixture(),a=directActions(s,'seat-1').find(a=>a.type==='buy-black-tile')!;if(a.type!=='buy-black-tile')throw Error('silver fixture');await load(page,s);
- await expect(page.locator('.direct-special')).toHaveAttribute('open','');await press(target(page,a.tileId));expect(await current(page)).toEqual(s);
- await expect(page.getByRole('dialog',{name:'구매 방법 선택',exact:true})).toBeVisible();await page.getByRole('dialog',{name:'구매 방법 선택',exact:true}).getByRole('button',{name:'취소',exact:true}).click();
+ await expect(page.getByLabel('보드에서 은화 구매 선택',{exact:true})).toHaveCount(0);await press(target(page,a.tileId));expect(await current(page)).toEqual(s);
+ await expect(page.getByRole('dialog',{name:'구매 방법 선택',exact:true})).toHaveCount(0);
  await target(page,a.tileId).scrollIntoViewIfNeeded();await press(target(page,a.tileId));await press(target(page,a.tileId));await expect.poll(()=>current(page)).toEqual(step(s,a));
- await expect(page.locator('.direct-special')).toHaveAttribute('open','');await page.screenshot({path:info.outputPath('purchase-and-scores.png')});await press(page.getByRole('button',{name:'이전 행동으로',exact:true}));await expect.poll(()=>current(page)).toEqual(s);
- await press(page.locator('.direct-special>summary'));await page.getByLabel('행동 주사위 1 눈',{exact:false}).click();await page.getByLabel('일꾼 자원',{exact:true}).click();await expect(page.locator('.direct-special')).not.toHaveAttribute('open','');
+ await expect(page.getByLabel('사용 가능한 효과',{exact:true})).toContainText('구매 기회');await page.screenshot({path:info.outputPath('purchase-and-scores.png')});await press(page.getByRole('button',{name:'이전 행동으로',exact:true}));await expect.poll(()=>current(page)).toEqual(s);
+ await page.getByLabel('행동 주사위 1 눈',{exact:false}).click();await page.getByLabel('일꾼 자원',{exact:true}).click();await expect.poll(async()=>(await current(page)).players[0].workers).toBe(s.players[0].workers+2);
 });
 
 test('different tiles and scrolling never form a double purchase; monastery6 method uses exact workers',async({page})=>{
@@ -90,7 +91,7 @@ test('an unresponsive server stops create after two bounded attempts without raw
 test('quick monastery purchase at full storage requires explicit replacement; cancel spends nothing',async({page})=>{
  const s=monasterySixFixture();for(let i=0;i<3;i++)s.players[0].storage[i]=s.market.supplyPools.find(p=>p.remainingTileIds.length)!.remainingTileIds.pop()!;
  const a=directActions(s,'seat-1').find(a=>a.type==='use-monastery-six'&&s.tiles[a.tileId].type==='ship')!;if(a.type!=='use-monastery-six')throw Error('worker fixture');await load(page,s);
- await press(target(page,a.tileId));const methods=page.getByRole('dialog',{name:'구매 방법 선택',exact:true});await press(methods.getByRole('button',{name:/수도원 6번/}));expect(await current(page)).toEqual(s);
+ await purchaseTile(target(page,a.tileId));expect(await current(page)).toEqual(s);
  const stored=page.locator('.estate-panel[data-player-id="seat-1"] .estate-keyspaces button').first();await press(stored);const confirm=page.getByRole('alertdialog',{name:'교체 확인',exact:true});await press(confirm.getByRole('button',{name:'취소',exact:true}));expect(await current(page)).toEqual(s);
  await press(stored);await press(confirm.getByRole('button',{name:'교체 확정',exact:true}));await expect.poll(()=>current(page)).toEqual(step(s,{...a,discardTileId:s.players[0].storage[0]!}));
 });
@@ -99,12 +100,48 @@ test('landscape touch help leaves the purchase tile uncovered for the second tap
  test.skip(!info.project.use.hasTouch,'Touch hit testing');await page.setViewportSize({width:866,height:364});const s=monasterySixFixture(),a=directActions(s,'seat-1').find(a=>a.type==='buy-black-tile')!;if(a.type!=='buy-black-tile')throw Error('silver');await load(page,s);
  const tile=target(page,a.tileId);await press(tile);await expect(page.getByRole('dialog',{name:'타일 효과 설명',exact:true})).toBeVisible();
  expect(await tile.evaluate(e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})).toBe(true);
- await press(page.getByRole('dialog',{name:'구매 방법 선택',exact:true}).getByRole('button',{name:'취소',exact:true}));await tile.scrollIntoViewIfNeeded();await press(tile);await press(tile);await expect.poll(()=>current(page)).toEqual(step(s,a));
+ await purchaseTile(tile);await expect.poll(()=>current(page)).toEqual(step(s,a));
 });
 
 test('choosing ordinary die at full storage never switches to monastery6',async({page})=>{
  const s=monasterySixFixture();for(let i=0;i<3;i++)s.players[0].storage[i]=s.market.supplyPools.find(p=>p.remainingTileIds.length)!.remainingTileIds.pop()!;
  const a=directActions(s,'seat-1').find(a=>a.type==='use-die'&&a.dieId===s.dice.players['seat-1'][0].id&&a.intent.kind==='take-tile')!;if(a.type!=='use-die'||a.intent.kind!=='take-tile')throw Error('ordinary fixture');await load(page,s);
- await press(target(page,a.intent.tileId));await press(page.getByRole('dialog',{name:'구매 방법 선택',exact:true}).getByRole('button',{name:/일반 주사위/}));await press(page.locator('.estate-panel[data-player-id="seat-1"] .estate-keyspaces button').first());await press(page.getByRole('alertdialog',{name:'교체 확인',exact:true}).getByRole('button',{name:'교체 확정',exact:true}));
+ await press(page.getByRole('button',{name:/^행동 주사위 1 눈/}));await press(target(page,a.intent.tileId));await expect(page.getByRole('dialog',{name:'구매 방법 선택',exact:true})).toHaveCount(0);await press(page.locator('.estate-panel[data-player-id="seat-1"] .estate-keyspaces button').first());await press(page.getByRole('alertdialog',{name:'교체 확인',exact:true}).getByRole('button',{name:'교체 확정',exact:true}));
  const expected=step(s,{...a,intent:{...a.intent,discardTileId:s.players[0].storage[0]!}});await expect.poll(()=>current(page)).toEqual(expected);expect(expected.turn.blackPurchaseUsed).toBe(false);
+});
+
+test('last upkeep after auto advance restores the exact phase and market after refresh',async({page},info)=>{
+ const game=startPhase(mount(setup(2),3));await load(page,game,true);
+ const heading=page.locator('.turn-heading'),prior=page.getByRole('button',{name:'이전 행동으로',exact:true});
+ const original=await current(page),choice=original.turn.pendingChoice!;
+ const pay={type:'resolve-choice',playerId:choice.playerId,choiceId:choice.id,optionId:choice.options.find(o=>o.id==='pay:3:worker')!.id} as const;
+ const advanced=step(step(original,pay),{type:'advance-phase',playerId:'seat-1'});
+ async function payLast(){await press(page.getByRole('button',{name:'방패 유지',exact:true}));await press(page.getByRole('button',{name:'일꾼 1개 (방패3)',exact:true}));await expect.poll(()=>current(page)).toEqual(advanced);}
+ await expect(heading).toContainText('A페이즈 5라운드 규칙A');await payLast();await expect(heading).toContainText('B페이즈 1라운드');
+ await page.reload();await expect(prior).toBeEnabled();await press(prior);await expect.poll(()=>current(page)).toEqual(original);
+ await page.locator('.direct-toolbar').screenshot({path:info.outputPath('phase-undo-panel.png')});
+ await payLast();await press(page.getByRole('button',{name:'주사위 굴리기',exact:true}));await expect.poll(async()=>(await current(page)).turn.stage).toBe('player-turn');
+ await expect(prior).toBeDisabled();
+});
+
+test('two ordinary die selections undo the confirmed action in one step; toolbar and castle remain aligned',async({page},info)=>{
+ const game=monasterySixFixture();await load(page,game,true);
+ const toolbar=page.locator('.direct-toolbar'),row=toolbar.locator('.turn-action-row');
+ await expect(toolbar.locator('.turn-heading')).toContainText('A페이즈 1라운드');
+ const bounds=await row.evaluate(e=>{const [a,b,c]=[...e.children].map(child=>child.getBoundingClientRect());return {aligned:a.right<=b.left&&b.right<=c.left,overflow:e.scrollWidth>e.clientWidth};});
+ expect(bounds).toEqual({aligned:true,overflow:false});
+ await expect(toolbar.getByLabel('현재 은화')).toBeVisible();
+ const castle=page.locator('.estate-panel').first().locator('[data-estate-art] [data-isolated-art="castle"]').first();
+ await expect(castle).toBeVisible();
+ expect(await castle.evaluate(e=>{const m=(e as SVGGraphicsElement).getScreenCTM()!;return Math.abs(Math.hypot(m.a,m.b)-Math.hypot(m.c,m.d));})).toBeLessThan(.001);
+ await toolbar.screenshot({path:info.outputPath('toolbar.png')});
+ await page.locator('.estate-panel').first().screenshot({path:info.outputPath('estate.png')});
+ await expect(page.locator('.common-board-panel [data-victory-shield="55"]')).toHaveCount(1);
+ await expect(page.locator('.common-board-panel').getByText(/공급완료|다음 공급/)).toHaveCount(0);
+ await expect(page.getByText(/프로젝트 복원판/)).toHaveCount(0);
+ await press(toolbar.getByRole('button',{name:/^행동 주사위 1 눈/}));await press(toolbar.getByLabel('일꾼 자원',{exact:true}));
+ await expect.poll(async()=>(await current(page)).revision).toBe(game.revision+1);
+ const die=toolbar.getByRole('button',{name:/^행동 주사위 2 눈/});
+ for(let i=0;i<3;i++)await press(die);
+ await press(toolbar.getByRole('button',{name:'이전 행동으로',exact:true}));await expect.poll(()=>current(page)).toEqual(game);
 });

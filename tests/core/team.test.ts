@@ -363,7 +363,7 @@ test("25 team rounds end at E with shared remaining resources scored once and re
     state = step(state, { type: "advance-phase", playerId: teamTurnOrder(state)[0] });
   }
   assert.equal(state.status, "finished"); assert.equal(state.turn.stage, "finished");
-  assert.deepEqual(state.finalScores!.map(s => s.total), [106, 107]);
+  assert.deepEqual(state.finalScores!.map(s => s.total), [210, 212]);
   const snapshot = structuredClone(state), result = checkTeamGameEnd(state);
   assert.ok(result.ok && result.value.ended);
   assert.deepEqual(result.value.leadingTeamIds, ["B"]);

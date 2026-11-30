@@ -1,3 +1,4 @@
+import {purchaseTile} from './purchase-gesture';
 import {test,expect,type Locator,type Page} from '@playwright/test';
 import {customGame,customMount,moveTile} from '../fixtures/custom-rules';
 import {townHallVineFixture} from '../fixtures/vineyards';
@@ -42,13 +43,11 @@ test('cancel both storage replacement drafts and undo the paid replacement inclu
  await expect(back(page)).toBeEnabled();
  await tap(back(page));await expect.poll(()=>current(page)).toEqual(game);
  await expect(dice.nth(0)).toHaveAttribute('aria-pressed','false');
- const purchase=page.getByLabel('보드에서 은화 구매 선택',{exact:true});
- await purchase.check();
- await tap(supply(page,buy.tileId));
+ await purchaseTile(supply(page,buy.tileId));
  await expect(page.getByLabel('현재 행동 안내',{exact:true})).toHaveText('교체할 저장고 타일을 선택하세요.');
  await toolbar(page).screenshot({path:info.outputPath('cancel-storage-replacement.png')});
- await tap(back(page));await expect(purchase).not.toBeChecked();expect(await current(page)).toEqual(game);
- await purchase.check();await tap(supply(page,buy.tileId));await tap(storage(page,1));
+ await tap(back(page));await expect(page.getByLabel('현재 행동 안내',{exact:true})).not.toHaveText('교체할 저장고 타일을 선택하세요.');expect(await current(page)).toEqual(game);
+ await purchaseTile(supply(page,buy.tileId));await tap(storage(page,1));
  await expect(page.getByRole('alertdialog',{name:'교체 확인'})).toBeVisible();
  await tap(page.getByRole('button',{name:'교체 확정',exact:true}));
  await expect.poll(async()=>(await current(page)).players[0].storage[1]).toBe(buy.tileId);
@@ -86,8 +85,7 @@ test('a chosen vineyard reward can be changed and its later purchase and placeme
   return preview.ok&&preview.value.state.turn.pendingChoice?.options.some(o=>(o.payload as {intent?:{tileId:string}}|null)?.intent?.tileId===a.tileId);
  });
  if(candidate?.type!=='buy-black-tile')throw Error('no enabling purchase');
- await page.getByLabel('보드에서 은화 구매 선택',{exact:true}).check();
- await tap(supply(page,candidate.tileId));
+ await purchaseTile(supply(page,candidate.tileId));
  await expect.poll(async()=>(await current(page)).players[0].storage).toContain(candidate.tileId);
  const bought=await current(page);
  const target=bought.turn.pendingChoice!.options.map(o=>(o.payload as {intent?:{tileId:string;cellId:string}}|null)?.intent).find(i=>i?.tileId===candidate.tileId)!;
@@ -107,10 +105,9 @@ test('shield 21 and voluntary shield 19 disposal are separate browser undo steps
  const effects=toolbar(page).getByLabel('사용 가능한 효과',{exact:true});
  const purchase=effects.locator('details').filter({hasText:'방패 21번 · 상대 저장고 구매'});
  await tap(purchase.locator('summary'));
- await tap(purchase.getByRole('button',{name:/왕실B의 .* 선택/}));
- await tap(back(page));await expect(purchase.getByRole('button',{name:'구매 확정'})).toHaveCount(0);
- await tap(purchase.getByRole('button',{name:/왕실B의 .* 선택/}));
- await tap(purchase.getByRole('button',{name:'구매 확정'}));
+ await tap(purchase.getByRole('button',{name:/왕실B의 .* 구매/}));
+ expect(await current(page)).toEqual(game);
+ await purchaseTile(purchase.getByRole('button',{name:/왕실B의 .* 구매/}));
  await expect.poll(async()=>(await current(page)).players[0].storage).toContain(tileId);
  const bought=await current(page),discard=effects.locator('details').filter({hasText:'보관 타일 폐기'});
  await tap(discard.locator('summary'));

@@ -1,3 +1,4 @@
+import {purchaseTile} from './purchase-gesture';
 import {expect,test,type Page,type TestInfo,type Locator} from "@playwright/test";
 import {placed,setup,step} from "../fixtures/shields";
 import {customGame,customMount,moveTile} from "../fixtures/custom-rules";
@@ -106,15 +107,15 @@ function assertTake(action:ReturnType<typeof directActions>[number]|undefined):a
  if(action?.type!=="use-die"||action.intent.kind!=="take-tile")throw new Error("Expected a legal supply action");
 }
 
-async function pauseFlight(page:Page,id:string){
- await page.evaluate(tileId=>{
+async function pauseFlight(page:Page,id:string,related:string[]=[]) {
+ await page.evaluate(ids=>{
   const animate=Element.prototype.animate;
   Element.prototype.animate=function(...args){
    const animation=animate.apply(this,args);
-   if(this instanceof HTMLElement&&this.dataset.flight===tileId)animation.pause();
+   if(this instanceof HTMLElement&&ids.includes(this.dataset.flight??""))animation.pause();
    return animation;
   };
- },id);
+ },[id,...related]);
  const sprite=page.locator(`[data-flight="${id}"]`);
  return sprite;
 }
@@ -222,24 +223,32 @@ test("a ship goods gain and a subsequent sale animate goods, silver, points and 
  game=prepareTileEffect(game,"seat-1",ship);
  await seed(page,game,{hotseat:false});
  const [one,two]=["motion-a","motion-b"];
- const acquire=await pauseFlight(page,one);
+ const acquire=await pauseFlight(page,one,[two,"seat-1:points:value"]);
  await page.locator('[data-goods-space="1"]').click();
  await expect(acquire).toHaveCount(1);
  await expect.poll(async()=>(await stored(page)).players[0].goods[0]?.tiles.length).toBe(2);
  await motionEvidence(page,acquire,"goods-acquire",info);
+ await page.locator('[data-flight="motion-b"]').evaluate(node=>node.getAnimations()[0].play());
  await expect(acquire).toHaveCount(0);
  await page.getByRole("button",{name:/^행동 주사위 1 눈/}).click();
  await page.locator('.player-goods-storage').getByRole("button",{name:/ 1번 상품 2개 판매$/}).click();
  await expect(acquire).toHaveCount(1);
- const exit=await acquire.evaluate(el=>{
+ const arrived=await acquire.evaluate(el=>{
   const node=el as HTMLElement,final=(node.getAnimations()[0].effect as KeyframeEffect).getKeyframes().at(-1)!;
-  const matrix=new DOMMatrix(String(final.transform)),view=visualViewport!;
+  const matrix=new DOMMatrix(String(final.transform));
   const {left,top,width,height}=node.style;
   const x=parseFloat(left)+parseFloat(width)/2+matrix.m41,y=parseFloat(top)+parseFloat(height)/2+matrix.m42;
-  return final.opacity==="1"&&(x>view.offsetLeft+view.width||x<view.offsetLeft||y>view.offsetTop+view.height||y<view.offsetTop);
+  const dest=document.querySelector('[data-motion-piece="sold:seat-1"]')!.getBoundingClientRect();
+  return {dx:Math.abs(x-dest.x-dest.width/2),dy:Math.abs(y-dest.y-dest.height/2)};
  });
- expect(exit).toBe(true);
+ expect(arrived.dx).toBeLessThan(2);expect(arrived.dy).toBeLessThan(2);
+ await expect(acquire.locator('[data-goods-back]')).toHaveCount(1);
+ await expect(page.locator('[data-motion-sale-count]')).toHaveAttribute('data-motion-sale-count','0');
+ await expect(page.locator('[data-flight="seat-1:points:value"] [data-victory-shield]')).toHaveText('4');
  await motionEvidence(page,acquire,"goods-sale",info);
+ await page.locator('[data-flight="motion-b"]').evaluate(node=>node.getAnimations()[0].play());
+ await page.locator('[data-flight="seat-1:points:value"]').evaluate(node=>node.getAnimations()[0].play());
+ await expect(page.locator("[data-motion-sale-count]")).toHaveCount(0);
  await expect.poll(async()=>(await capture(page)).flights.map(f=>f.id)).toEqual(expect.arrayContaining([one,two,"seat-1:silver","seat-1:points:value"]));
  await expect.poll(async()=>(await stored(page)).players[0].soldGoods.length).toBe(2);
  await page.getByRole("button",{name:/^행동 주사위 2 눈/}).click();
@@ -253,10 +262,9 @@ test("a black tile purchase and Undo fly in opposite directions",async({page},in
  const {tileId}=purchase;
  await seed(page,game);
  const hit=page.locator(`.common-board-panel [data-tile-id="${tileId}"] [data-supply-hit]`);
- await page.getByLabel("보드에서 은화 구매 선택",{exact:true}).check();
  await hit.evaluate(el=>el.scrollIntoView({block:"center"}));
  const sprite=await pauseFlight(page,tileId);
- await hit.click();
+ await purchaseTile(hit);
  await expect(sprite).toHaveCount(1);
  await motionEvidence(page,sprite,"black-buy",info);
  await expect(sprite).toHaveCount(0);
@@ -344,7 +352,8 @@ test("extension actions retain the same movement identity and legal resource del
  expect(confirm(rival.game,a=>a.type==="extension"&&a.extensionId==="shields"&&a.command==="buy-rival-tile").plan.transfers[0]).toMatchObject({id:rival.tileId,from:{zone:"storage",player:"seat-2"},to:{zone:"storage",player:"seat-1"}});
  const trade=setupCustomTrade({...base,config:{...base.config,extensions:[...base.config.extensions,{id:"trade-routes",options:{}}]}});
  const sale=confirm(trade,a=>a.type==="use-die"&&a.intent.kind==="sell-goods");
- expect(sale.plan.transfers).toContainEqual(expect.objectContaining({from:expect.objectContaining({zone:"goods-held"}),to:expect.objectContaining({zone:"trade"}),cue:"trade"}));
+ expect(sale.plan.transfers).toContainEqual(expect.objectContaining({from:expect.objectContaining({zone:"goods-held"}),to:expect.objectContaining({zone:"sold"}),cue:"sell"}));
+ expect(sale.plan.transfers).toContainEqual(expect.objectContaining({from:expect.objectContaining({zone:"sold"}),to:expect.objectContaining({zone:"trade"}),cue:"trade"}));
  expect(sale.plan.gains).toContainEqual(expect.objectContaining({type:"points",value:expect.any(Number)}));
  const bonus=completionReady();
  const gained=movementDiff(frame(bonus),frame(step(bonus,completionAction(bonus))));

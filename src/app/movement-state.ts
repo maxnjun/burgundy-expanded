@@ -60,7 +60,10 @@ export function movementDiff(before:MotionFrame,after:MotionFrame){
  const phase=after.phase!==before.phase,finished=before.status!=="finished"&&after.status==="finished";
  const transfers:Transfer[]=[];
  for(const id of new Set([...before.pieces.keys(),...after.pieces.keys()])){
-  const from=before.pieces.get(id),to=after.pieces.get(id);
+  const source=before.pieces.get(id),target=after.pieces.get(id);
+  const sold=(spot:Spot):Spot=>({key:`sold:${spot.player}`,zone:"sold",player:spot.player});
+  const from=source?.zone==="trade"&&target?.zone==="goods-held"?sold(source):source;
+  const to=target?.zone==="trade"&&source?.zone==="goods-held"?sold(target):target;
   if(from?.key===to?.key&&from?.zone===to?.zone&&from?.player===to?.player)continue;
   if(phase && !from?.player&&!to?.player)continue;
   const player=to?.player??from?.player;
@@ -70,12 +73,16 @@ export function movementDiff(before:MotionFrame,after:MotionFrame){
   const sale=to?.zone==="sold"||to?.zone==="trade";
   const shield=id.startsWith("shield:"),vine=(to??from)?.key.startsWith("vine:"),goods=from?.zone.startsWith("goods-")||to?.zone.startsWith("goods-");
   const cue:Cue=rewound?"undo":discard?"discard":shield?"shield":sale?to.zone==="trade"?"trade":"sell":goods?"goods":to?.zone==="bonus-held"?"color":to?.zone==="candy"?"region":to?.zone==="estate"||to?.zone==="vineyard"?vine?"vine":"place":"take";
-  transfers.push({id,from,to,cue,duration:rewound||discard?300:goods||sale?400:500,vanish:discard||to?.zone==="sold"});
+  transfers.push({id,from,to,cue,duration:rewound||discard?300:goods||sale?400:500,vanish:discard});
+  if(target?.zone==="trade"&&to?.zone==="sold")
+   transfers.push({id:`${id}:trade`,from:to,to:target,cue:"trade",duration:400});
  }
  // Free the old storage slot before the replacement arrives and keep the goods stack stagger short.
  const discardedPlayers=new Set(transfers.filter(t=>t.vanish&&t.from?.zone==="storage").map(t=>t.from?.player));
  let stagger=0;
- for(const t of transfers)t.delay=rewound?0:t.to?.zone==="storage"&&discardedPlayers.has(t.to.player)?200:t.cue==="goods"||t.cue==="sell"||t.cue==="trade"?Math.min(stagger++*58,232):0;
+ for(const t of transfers)t.delay=rewound?0:t.to?.zone==="storage"&&discardedPlayers.has(t.to.player)?200:t.cue==="goods"||t.cue==="sell"?Math.min(stagger++*58,232):0;
+ const lastSale=Math.max(0,...transfers.filter(t=>t.cue==="sell").map(t=>t.duration+(t.delay??0)));
+ for(const t of transfers)if(t.cue==="trade"&&t.from?.zone==="sold")t.delay=lastSale;
  const gains:Gain[]=[];
  for(const player of after.players){
   const old=before.players.find(p=>p.id===player.id);
@@ -91,5 +98,7 @@ export function movementDiff(before:MotionFrame,after:MotionFrame){
  }
  const color=!rewound&&transfers.some(t=>t.to?.zone==="bonus-held");
  const region=!rewound&&after.players.some(p=>p.duchy.completedRegionIds.length>(before.players.find(b=>b.id===p.id)?.duchy.completedRegionIds.length??0));
- return {rewound,transfers,gains,finishCue:finished?"finish":phase?"phase":null,reward:color?"color":region?"region":null} as const;
+ const saleCounts=new Map(before.players.filter(p=>after.players.some(a=>a.id===p.id&&a.soldGoods.length>p.soldGoods.length))
+  .map(p=>[p.id,p.soldGoods.length]));
+ return {rewound,transfers,gains,saleCounts,finishCue:finished?"finish":phase?"phase":null,reward:color?"color":region?"region":null} as const;
 }

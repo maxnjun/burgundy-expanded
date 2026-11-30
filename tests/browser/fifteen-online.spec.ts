@@ -1,3 +1,4 @@
+import {purchaseTile} from './purchase-gesture';
 import {test,expect,type Page,type Browser,type TestInfo,type Route} from '@playwright/test';
 import {readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -91,7 +92,7 @@ test('online automatic vineyard rewards preserve a purchase that creates a free 
  expect(game.turn.pendingChoice!.options.map(o=>o.id)).toEqual(['skip','vine-back']);
  const buy=options.value.actions.find(a=>{if(a.type!=='buy-black-tile')return false;const r=applyCoreAction(game,a);return r.ok&&r.value.state.turn.pendingChoice?.options.some(o=>(o.payload as {intent?:{kind:string}}|null)?.intent?.kind==='place-tile');});expect(buy?.type).toBe('buy-black-tile');if(buy?.type!=='buy-black-tile')throw Error('fixture purchase');
  const f=await online(page,browser,info,game);try{
-  await expect(page.getByRole('button',{name:'건물 효과 사용하지 않기',exact:true})).toBeVisible();await page.getByText('보드에서 은화 구매 선택',{exact:true}).click();await page.locator(`[data-black-depot] [data-tile-id="${buy.tileId}"]`).click();await expect.poll(async()=>(await f.view()).players[0].storage).toContain(buy.tileId);
+  await expect(page.getByRole('button',{name:'건물 효과 사용하지 않기',exact:true})).toBeVisible();await purchaseTile(page.locator(`[data-black-depot] [data-tile-id="${buy.tileId}"]`));await expect.poll(async()=>(await f.view()).players[0].storage).toContain(buy.tileId);
   await page.locator('.online-player').first().locator('.estate-keyspaces .keyspace').nth(buy.storageSlot).click();const before=await f.view(),placement=before.actions.find(a=>a.target.intent?.kind==='place-tile'&&a.target.intent.tileId===buy.tileId);expect(placement).toBeTruthy();if(placement?.target.intent?.kind!=='place-tile')throw Error('fixture placement');const cellId=placement.target.intent.cellId;await page.locator('.online-player').first().locator(`[data-estate-cell="${cellId}"]`).click();
   await expect.poll(async()=>(await f.view()).players[0].duchy.cells.find(c=>c.id===cellId)?.tileId).toBe(buy.tileId);const after=await f.view();expect(after.players[0].silver).toBe(game.players[0].silver-2);expect(after.dice).toEqual(game.dice);expect(after.activePlayerId).toBe('seat-1');await expect(f.guest.locator('.online-player').first().locator(`[data-estate-cell="${cellId}"]`)).toHaveAttribute('aria-label',/배치됨/);
  }finally{await f.close();}

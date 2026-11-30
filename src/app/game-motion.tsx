@@ -4,6 +4,7 @@ import {Component,createRef} from "react";
 import {movementSpeed,playCue,subscribeFeedback,unlockFeedback,type Cue} from "./game-feedback";
 import {movementDiff,type Gain,type MotionFrame,type Transfer} from "./movement-state";
 import {resourceAssets} from "./resource-icon";
+import {victoryShieldElement} from "./victory-shield";
 import "./game-motion.css";
 
 type Anchor={element:Element;rect:DOMRect;visible:boolean};
@@ -132,6 +133,7 @@ export class GameMotion extends Component<Props,Record<string,never>,Snapshot>{
  private host=createRef<HTMLSpanElement>();
  private layer:HTMLDivElement|undefined;
  private active=new Map<string,{stop:()=>void;retarget:()=>void}>();
+ private saleDisplays=new Map<Element,()=>void>();
  private layoutFrame=0;
  private pendingCues=new Set<()=>void>();
  private reduced:MediaQueryList|undefined;
@@ -176,6 +178,7 @@ export class GameMotion extends Component<Props,Record<string,never>,Snapshot>{
  private clearFlights=()=>{
   cancelAnimationFrame(this.layoutFrame);this.layoutFrame=0;
   for(const flight of this.active.values())flight.stop();
+  for(const release of this.saleDisplays.values())release();
   this.active.clear();this.layer?.remove();this.layer=undefined;
  };
  private clear=()=>{for(const cancel of this.pendingCues)cancel();this.clearFlights();};
@@ -192,7 +195,7 @@ export class GameMotion extends Component<Props,Record<string,never>,Snapshot>{
    });
   }else timer=setTimeout(play,wait);
  }
- private sprite(key:string,content:Element,from:DOMRect,to:DOMRect,duration:number,delay:number,kind:string,vanish=false,hidden:readonly Element[]=[],angle=0,endRect?:()=>DOMRect|undefined){
+ private sprite(key:string,content:Element,from:DOMRect,to:DOMRect,duration:number,delay:number,kind:string,vanish=false,hidden:readonly Element[]=[],angle=0,endRect?:()=>DOMRect|undefined,back?:Element){
   if(!this.speed||!Element.prototype.animate||document.hidden)return;
   this.active.get(key)?.stop();
   const layer=this.layer??=document.body.appendChild(document.createElement("div"));
@@ -208,17 +211,21 @@ export class GameMotion extends Component<Props,Record<string,never>,Snapshot>{
    return `translate3d(${end.x-start.x}px,${end.y-start.y}px,0) rotate(${angle}rad) scale(${scale})`;
   };
   Object.assign(node.style,{left:`${from.x}px`,top:`${from.y}px`,width:`${width}px`,height:`${height}px`});
-  const hideUntilStart=kind==="silver"||kind==="worker"||kind==="value"||kind==="cost";
+  const hideUntilStart=kind==="silver"||kind==="worker"||kind==="value"||kind==="cost"||kind==="points"||kind==="trade";
   if(hideUntilStart)node.style.opacity="0";
   node.append(content);layer.append(node);
   const first={transform:"translate3d(0,0,0)",opacity:1,easing:ease};
   let last={transform:transform(to),opacity:vanish?0:1};
   const animation=node.animate([first,last],{duration,delay,fill:hideUntilStart?"forwards":"both"});
+  const flip=back?[content.animate([{transform:"scaleX(1)"},{transform:"scaleX(0)",offset:.52},{transform:"scaleX(0)"}],{duration,delay,fill:"both"}),
+   back.animate([{transform:"scaleX(0)"},{transform:"scaleX(0)",offset:.52},{transform:"scaleX(1)"}],{duration,delay,fill:"both"})]:[];
+  if(back){node.classList.add("game-motion-flip");node.append(back);}
   const token=String(++spriteSerial);
   for(const el of hidden)el.setAttribute("data-motion-hidden",token);
   const clear=()=>{
    for(const el of hidden)if(el.getAttribute("data-motion-hidden")===token)el.removeAttribute("data-motion-hidden");
    animation.onfinish=animation.oncancel=null;
+   for(const face of flip)face.cancel();
    animation.cancel();node.remove();this.active.delete(key);
    if(!layer.childElementCount){layer.remove();if(this.layer===layer)this.layer=undefined;}
   };
@@ -273,14 +280,16 @@ export class GameMotion extends Component<Props,Record<string,never>,Snapshot>{
   const arrivals=new Map<string,Animation>();
   for(const {transfer:t,from,copy,angle:fromAngle} of flights){
    const target=t.to&&locate(root,t.to.key,t.to.zone,t.to.player),to=target?.anchor;
+   const actualFrom=t.cue==="trade"&&t.from?.zone==="sold"?locate(root,t.from.key,t.from.zone,t.from.player).anchor:from;
    const delay=(t.delay??0)*this.speed,duration=t.duration*this.speed;
    const endArt=t.from?.zone==="sold"||t.from?.zone==="trade"||!copy?art(to):undefined;
-   const content=endArt??copy;
+   const routeBack=t.cue==="trade"&&t.from?.zone==="sold";
+   const content=routeBack?art(actualFrom)??endArt:endArt??copy;
    if(!content)continue;
-   const old=from?.rect,end=to?.rect;
-   const across=!!(old&&end&&!from?.visible&&!to?.visible&&crossesScreen(old,end));
-   if(!from?.visible&&!to?.visible&&!across)continue;
-   const source=from?.visible||across?old:beyondScreen(end!,old);
+   const old=actualFrom?.rect,end=to?.rect;
+   const across=!!(old&&end&&!actualFrom?.visible&&!to?.visible&&crossesScreen(old,end));
+   if(!actualFrom?.visible&&!to?.visible&&!across)continue;
+   const source=actualFrom?.visible||across?old:beyondScreen(end!,old);
    if(!source)continue;
    const sale=t.to?.zone==="sold";
    const landing=(rect:DOMRect)=>{
@@ -290,7 +299,7 @@ export class GameMotion extends Component<Props,Record<string,never>,Snapshot>{
     }
     return rect;
    };
-   const destination=end&&(to?.visible&&!sale||across)?landing(end):beyondScreen(source,end);
+   const destination=end&&(to?.visible||across)?landing(end):beyondScreen(source,end);
    const hide=t.to?.zone==="sold"||t.to?.zone==="trade"||t.to?.key.startsWith("depot-goods:")?[]:target?.elements;
    let angle=0;
    if(copy&&old&&end&&(t.from?.zone==="vineyard"||t.to?.zone==="vineyard")){
@@ -302,14 +311,30 @@ export class GameMotion extends Component<Props,Record<string,never>,Snapshot>{
     if(!to.element.isConnected)return;
     const rect=to.element.getBoundingClientRect();
     if(!rect.width||!rect.height)return;
-    return !sale&&visible(to.element,rect)||across?landing(rect):beyondScreen(source,rect);
-   }:undefined);
+    return visible(to.element,rect)||across?landing(rect):beyondScreen(source,rect);
+   }:undefined,sale&&t.cue==="sell"?art(to):routeBack&&to?.element.matches("[data-goods-value]")?endArt:undefined);
    if(arrival)arrivals.set(t.id,arrival);
+  }
+  for(const [player,count] of change.saleCounts){
+   const flights=change.transfers.filter(t=>t.cue==="sell"&&t.to?.player===player&&arrivals.has(t.id));
+   const last=flights.at(-1),animation=last&&arrivals.get(last.id);
+   const button=locate(root,`sold:${player}`,"sold",player).anchor?.element.closest("button");
+   if(!animation||!button)continue;
+   this.saleDisplays.get(button)?.();
+   const badge=button.querySelector("b");
+   badge?.setAttribute("data-previous-count",String(count));
+   button.setAttribute("data-motion-sale-count",String(count));
+   button.setAttribute("aria-busy","true");
+   const release=()=>{
+    if(this.saleDisplays.get(button)!==release)return;
+    this.saleDisplays.delete(button);button.removeAttribute("data-motion-sale-count");button.removeAttribute("aria-busy");badge?.removeAttribute("data-previous-count");
+   };
+   this.saleDisplays.set(button,release);
+   void animation.finished.then(release,release);
   }
   for(const t of change.transfers){
    const time=this.speed*(t.duration+(t.delay??0)),arrival=arrivals.get(t.id);
    if(t.cue!=="color"&&t.cue!=="region")sound(t.cue,time,arrival);
-   if(t.cue==="trade")sound("sell",time,arrival);
   }
   const targetArt=new Map(change.transfers.filter(t=>t.to).map(t=>[t.to!.key,t]));
   for(const gain of change.gains){
@@ -352,12 +377,14 @@ export class GameMotion extends Component<Props,Record<string,never>,Snapshot>{
    });
   }
   gainSound(arrival);
-  const label=document.createElement("span");label.textContent=`${value>0?"+":"−"}${Math.abs(value)}`;
+  const shield=type==="points"&&value>0;
+  const label=shield?victoryShieldElement(value):document.createElement("span");
+  if(!shield)label.textContent=`${value>0?"+":"−"}${Math.abs(value)}`;
   const labelAt=value>0&&type!=="points"&&resource?.visible?resource.rect:rect;
-  const start=new DOMRect(labelAt.x+labelAt.width/2-24,labelAt.y+(type==="points"?-8:-16),48,24);
+  const start=shield?new DOMRect(x-19,y-38,38,41):new DOMRect(labelAt.x+labelAt.width/2-24,labelAt.y-16,48,24);
   const end=new DOMRect(start.x,start.y-31,start.width,start.height);
   const delay=speed*(starts+(type!=="points"&&value>0?300:0));
-  this.sprite(`${player}:${type}:value`,label,start,end,(rewound?300:type==="points"?600:330)*speed,delay,value<0?"cost":"value",true);
+  this.sprite(`${player}:${type}:value`,label,start,end,(rewound?300:type==="points"?600:330)*speed,delay,shield?"points":value<0?"cost":"value",true);
  }
  render(){return <span ref={this.host} hidden/>;}
 }

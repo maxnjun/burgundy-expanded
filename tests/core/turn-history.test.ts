@@ -2,11 +2,11 @@ import {createPracticeSession} from '../../src/game/practice';
 import {chooseComputerAction} from '../../src/game/computer';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {beginHistory,recordTurnAction,undoTurn,canUndoTurn,turnKey} from '../../src/game/turn-history';
+import {beginHistory,recordTurnAction,undoTurn,canUndoTurn,phaseUndoOwner,turnKey} from '../../src/game/turn-history';
 import {applyCoreAction} from '../../src/game/core';
 import {directActions,directShieldActions,isAutomaticEffect} from '../../src/game/direct-actions';
 import {isVineNavigation,reopenVineOrder} from '../../src/game/core/vineyard-effects';
-import {setup,roundtrip} from '../fixtures/shields';
+import {setup,roundtrip,mount,startPhase} from '../fixtures/shields';
 import {whiteFixture,choice} from '../fixtures/white-castles';
 import {vineBenefitStart,vineFixture} from '../fixtures/vineyards';
 import {restoreTurnHistory,serializeTurnHistory} from '../../src/game/turn-history-cache';
@@ -92,7 +92,9 @@ test('all extensions AI25 rounds: every settled action and turn restores its com
   assert.ok(++n<1400);const a=chooseComputerAction(game);assert.ok(a.ok);
   const next=step(game,a.value),automatic=isAutomaticEffect(game,a.value);
   history=recordTurnAction(history,game,next,a.value,[],[],automatic);
-  if(turnKey(game)!==turnKey(next)){start=next;root=null;}
+  if(a.value.type==="advance-phase"&&phaseUndoOwner(history,next)){assert.ok(root);}
+  else if(a.value.type==="resolve-choice"&&phaseUndoOwner(history,next)){root=game;}
+  else if(turnKey(game)!==turnKey(next)){start=next;root=null;}
   else if(game.random.cursor!==next.random.cursor||a.value.playerId!==game.turn.activePlayerId){start=null;root=null;}
   else if(!automatic&&!isVineNavigation(game,next,a.value))root=a.value.type==='resolve-choice'?reopenVineOrder(game)??game:game;
   if(canUndoTurn(history,next,'action')){assert.deepEqual(undoTurn(history,next,'action')!.snapshot.game,root);checks++;}
@@ -100,4 +102,37 @@ test('all extensions AI25 rounds: every settled action and turn restores its com
   game=next;
  }
  assert.ok(checks>20);assert.ok(game.finalScores);assert.equal(game.turn.phase,'E');assert.equal(game.turn.round,5);
+});
+
+for(const phase of ['A','E'] as const)test('first, middle and final shield choices preserve exact state at '+phase,()=>{
+ const base=mount(mount(mount(setup(3),3),4),5),phaseGame=phase==='A'?base:{...base,turn:{...base.turn,phase},market:{...base.market,phaseGoods:{A:[],B:[],C:[],D:[],E:[]}}};
+ let game=startPhase(phaseGame),history=beginHistory(game,[],true);
+ const checkpoints:GameState[]=[];
+ for(const [shield,prefix] of [[3,'pay:'],[4,'remove:'],[5,'pay:']] as const){
+  const action=directActions(game,'seat-1').find(a=>a.type==='resolve-choice'&&a.optionId.startsWith(prefix+shield))!;
+  assert.ok(action);
+  const after=step(game,action);
+  checkpoints.push(game);
+  history=recordTurnAction(history,game,after,action,[],[]);
+  game=after;
+  assert.deepEqual(undoTurn(history,game,'action')?.snapshot.game,checkpoints.at(-1));
+ }
+ const advance=directActions(game,'seat-1').find(a=>a.type==='advance-phase')!;
+ const end=step(game,advance),kept=recordTurnAction(history,game,end,advance,[],[],true);
+ assert.equal(phaseUndoOwner(kept,end),'seat-1');
+ assert.equal(phase==='A'?end.turn.phase:end.status,phase==='A'?'B':'finished');
+ const loaded=restoreTurnHistory(serializeTurnHistory(end,[],kept),end,[]);
+ let undone={snapshot:{game:end,logs:[] as readonly string[]},history:loaded};
+ for(const original of [...checkpoints].reverse()){
+  undone=undoTurn(undone.history,undone.snapshot.game,'action')!;
+  assert.deepEqual(undone.snapshot.game,original);
+ }
+ const last=checkpoints[2],replay=directActions(last,'seat-1').find(a=>a.type==='resolve-choice'&&a.optionId==='pay:5:silver')!;
+ assert.deepEqual(step(step(last,replay),advance),end);
+ if(phase==='A'){
+  const roll=directActions(end,'seat-1').find(a=>a.type==='roll-round')!;
+  const rolled=step(end,roll);
+  assert.equal(phaseUndoOwner(kept,rolled),undefined);
+  assert.equal(canUndoTurn(recordTurnAction(kept,end,rolled,roll,[],[]),rolled,'action'),false);
+ }
 });

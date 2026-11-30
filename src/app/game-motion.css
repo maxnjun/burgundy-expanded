@@ -2,6 +2,10 @@
 .game-motion-layer *{pointer-events:none!important}
 .game-motion-sprite{position:absolute;display:grid;place-items:center;transform-origin:center;filter:drop-shadow(0 3px 3px #3a25185c)}
 .game-motion-sprite>svg,.game-motion-sprite>img{display:block;width:100%;height:100%;max-width:none;object-fit:contain}
+.game-motion-flip>svg{grid-area:1/1;transform-origin:center}
+.sold-goods-trigger[data-motion-sale-count] b{font-size:0}
+.sold-goods-trigger[data-motion-sale-count] b::after{content:attr(data-previous-count);font-size:16px}
+.sold-goods-trigger[data-motion-sale-count="0"] svg{opacity:0}
 .game-motion-value,.game-motion-cost{color:#e8ffd2;font-size:clamp(16px,2.5vw,23px);font-weight:800;text-shadow:0 1px 3px #213417,1px 0 #213417,-1px 0 #213417,0 -1px #213417;filter:none;white-space:nowrap}
 .game-motion-cost{color:#ffdbbf;text-shadow:0 1px 3px #6a2613,1px 0 #6a2613,-1px 0 #6a2613,0 -1px #6a2613}
 [data-motion-hidden]{opacity:0!important}

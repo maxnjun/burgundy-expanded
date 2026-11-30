@@ -1,3 +1,4 @@
+import {purchaseTile} from './purchase-gesture';
 import {assetUrl} from '../../src/app/runtime-assets';
 import {test,expect} from "@playwright/test";
 import {createPracticeSession} from "../../src/game/practice";
@@ -25,8 +26,7 @@ for(let n=1;n<=5;n++)test(`inn stack${n} at100/160/200 preserves supply hits and
   for(const hit of [stack.locator('[data-inn-hit]'),board.locator('[data-black-depot] [data-supply-hit]').first()]){
    await hit.evaluate(el=>el.scrollIntoView({block:'center',inline:'center'}));await expect.poll(()=>hit.evaluate(el=>{const b=el.getBoundingClientRect();return el===document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);})).toBe(true);
   }
-  await page.getByLabel('보드에서 은화 구매 선택',{exact:true}).check();
-  await stack.locator('[data-inn-hit]').click();await expect(stack.locator('[data-inn-layer]')).toHaveCount(n-1);
+  await purchaseTile(stack.locator('[data-inn-hit]'));await expect(stack.locator('[data-inn-layer]')).toHaveCount(n-1);
   await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('burgundy-expanded:local-v1')!).game.players[0].silver)).toBe(2);
   await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('burgundy-expanded:local-v1')!).logs[0])).toContain('여관 타일 구매');
   await board.screenshot({path:`.local-data/qa/inn-acquired-${n}-${zoom*100}.png`});
@@ -70,4 +70,23 @@ test('local setup starts2/3/4 seats with the selected inn extension',async({page
   await expect.poll(()=>page.evaluate(()=>{const g=JSON.parse(localStorage.getItem('burgundy-expanded:local-v1')!).game;return {count:g.config.playerCount,enabled:g.config.extensions.some((e:{id:string})=>e.id==='inns'),supply:g.market.inns?.stack.length};})).toEqual({count,enabled:true,supply:1});
   await expect(page.locator('[data-inn-stack]')).toHaveCount(1);
  }
+});
+
+test('inn double gesture at full storage supports cancel and explicit replacement',async({page})=>{
+ const {game}=setup(1);
+ const player=game.players[0],tile=game.market.inns!.stack[0];
+ const pools=game.market.supplyPools.map(pool=>({...pool,remainingTileIds:[...pool.remainingTileIds]}));
+ const storage=player.storage.map(()=>pools.find(pool=>pool.remainingTileIds.length)!.remainingTileIds.pop()!);
+ const before={...game,players:[{...player,storage},...game.players.slice(1)],market:{...game.market,supplyPools:pools}};
+ const saved=serializeSavedGame({format:'burgundy-local-v1',randomAlgorithm:'counter-v1',game:before,logs:[],view:{zoom:1,focus:false,table:true,boardZooms:{}}});
+ await page.addInitScript(v=>{localStorage.setItem('burgundy-expanded:local-v1',v);localStorage.setItem('burgundy-expanded:pinned-guidance-v1','off');},saved);
+ await page.goto('/');
+ const top=page.locator('[data-inn-hit]'),slot=page.locator('.estate-panel[data-player-id="seat-1"] .estate-keyspaces button').first();
+ const confirmation=page.getByRole('alertdialog',{name:'교체 확인',exact:true});
+ const current=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('burgundy-expanded:local-v1')!).game);
+ await purchaseTile(top);await slot.click();await expect(confirmation).toBeVisible();
+ await confirmation.getByRole('button',{name:'취소',exact:true}).click();
+ expect(await current()).toEqual(before);
+ await slot.click();await confirmation.getByRole('button',{name:'교체 확정',exact:true}).click();
+ await expect.poll(async()=>{const g=await current();return {tile:g.players[0].storage[0],cost:player.silver-g.players[0].silver,count:g.market.inns.stack.length};}).toEqual({tile,cost:2,count:0});
 });

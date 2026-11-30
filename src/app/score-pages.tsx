@@ -5,12 +5,13 @@ import {PHASE_COMPLETION_POINTS} from "../game/core/fortress-lines";
 import {regionSizePoints} from "../game/inns";
 import {vineScoreBreakdown,type VineyardState} from "../game/vineyards";
 import {CandyGlyph,FRUIT_NAMES} from './vineyard-art';
+import {VictoryShield} from "./victory-shield";
 import "./score-pages.css";
 
-type Props={player?:Pick<PlayerState,"id"|"name"|"victoryPoints">;vineyards?:VineyardState;label:string;width?:number};
+type Props={player?:Pick<PlayerState,"id"|"name"|"victoryPoints">;vineyards?:VineyardState;label:string;width?:number;shields?:boolean};
 
 // Page selection is local UI state; neither room revisions nor saved games change.
-export function ScorePages({player,vineyards,label,width=390}:Props){
+export function ScorePages({player,vineyards,label,width=390,shields=false}:Props){
  const [page,setPage]=useState(1);
  const rows=player&&vineyards?.players[player.id]?vineScoreBreakdown(vineyards,player.id):null;
  const total=rows?.reduce((n,row)=>n+row.points,0);
@@ -27,9 +28,10 @@ export function ScorePages({player,vineyards,label,width=390}:Props){
   {page===1?<>
    <text x="12" y="50" className="score-page-note">지역 완성 · 연결 칸 수 → 기본 점수</text>
    {Array.from({length:10},(_,i)=>i+1).map((size,i)=><g key={size} transform={`translate(${(i%5+.5)*columnWidth} ${70+Math.floor(i/5)*27})`}>
-    <text textAnchor="middle" className="score-page-note">{size}칸</text><text y="17" textAnchor="middle" className="score-page-points">{regionSizePoints(size)}</text>
+    <text textAnchor="middle" className="score-page-note">{size}칸</text>{shields?
+     <VictoryShield points={regionSizePoints(size)} x={-9} y={3} size={18}/>:<text y="17" textAnchor="middle" className="score-page-points">{regionSizePoints(size)}</text>}
    </g>)}
-   <text x={center} y="128" textAnchor="middle" className="score-page-note">추가 점수 {Object.entries(PHASE_COMPLETION_POINTS).map(([phase,points])=>`${phase} ${points}`).join(" · ")}</text>
+   {shields?<g aria-label="페이즈 추가 점수"><text x={center-58} y="128" textAnchor="end" className="score-page-note">추가 점수</text>{Object.entries(PHASE_COMPLETION_POINTS).map(([phase,points],i)=><g key={phase} transform={`translate(${center-51+i*30} 114)`}><text x="0" y="14" className="score-page-note">{phase}</text><VictoryShield points={points} x={9} y={1} size={17}/></g>)}</g>:<text x={center} y="128" textAnchor="middle" className="score-page-note">추가 점수 {Object.entries(PHASE_COMPLETION_POINTS).map(([phase,points])=>`${phase} ${points}`).join(" · ")}</text>}
    <text x={center} y="148" textAnchor="middle" className="score-page-total" aria-label={shownName!==name?`${name} · 현재 누적 ${player?.victoryPoints}점`:undefined}>{player?`${shownName} · 현재 누적 ${player.victoryPoints}점`:"플레이어 준비 중"}</text>
   </>:rows?<>
    <text x="12" y="50" className="score-page-note">토큰 수 · 채점 연결 영역(칸) · 점수</text>

@@ -1,3 +1,5 @@
+import {directActions} from '../../src/game/direct-actions';
+import {purchaseTile} from './purchase-gesture';
 import {renderedVinePair} from './vineyard-rendered-pair';
 import {test,expect,type Page,type Route} from '@playwright/test';
 import {readFile,writeFile} from 'node:fs/promises';
@@ -79,20 +81,20 @@ test('15 fixes: vineyard reward clicks never fall through to a paid black purcha
 test('15 fixes: a typed vineyard reward disables unrelated black tiles while explicit buying remains available',async({page})=>{
  let game=vineFixture();const id=game.vineyards!.bag[0];game={...game,vineyards:{...game.vineyards!,bag:game.vineyards!.bag.slice(1)},players:game.players.map((p,i)=>i?p:{...p,vineyardReserve:[{tileId:id,keys:[0,1]}]})};
  const options=listCoreActionOptions(game,'seat-1');expect(options.ok).toBeTruthy();if(!options.ok)return;const placed=applyCoreAction(game,options.value.actions.find(a=>a.type==='use-die'&&a.intent.kind==='vineyard'&&a.intent.slotId==='V02')!);expect(placed.ok).toBeTruthy();if(!placed.ok)return;game=placed.value.state;await local(page,game);
- const target=page.locator(`[data-black-depot] [data-tile-id="${game.market.blackDepot.find(Boolean)!}"]`);await expect(target).toHaveAttribute('aria-disabled','true');await target.dispatchEvent('click');expect(await state(page)).toEqual(game);
- if(await page.locator('.direct-special').getAttribute('open')===null)await page.getByLabel('추가 행동',{exact:true}).click();await page.getByRole('checkbox',{name:'보드에서 은화 구매 선택',exact:true}).check();await expect(target).toHaveAttribute('aria-disabled','false');await expect(page.getByLabel('현재 행동 안내',{exact:true})).toContainText('은화 2개');await target.click();await expect.poll(async()=>(await state(page)).players[0].silver).toBe(game.players[0].silver-2);expect((await state(page)).turn.pendingChoice).not.toBeNull();
+ const target=page.locator(`[data-black-depot] [data-tile-id="${game.market.blackDepot.find(Boolean)!}"]`);await expect(target).toHaveAttribute('aria-disabled','false');await target.click();expect(await state(page)).toEqual(game);
+ await purchaseTile(target);await expect.poll(async()=>(await state(page)).players[0].silver).toBe(game.players[0].silver-2);expect((await state(page)).turn.pendingChoice).not.toBeNull();
 });
 
 test('monastery6 explicit selection preserves its numbered-depot restriction and worker cost',async({page})=>{
- const monastery={type:'monastery',number:6,back:'matching-color'} as const;const g=placed(vineFixture(),0,monastery);await local(page,g);if(await page.locator('.direct-special').getAttribute('open')===null)await page.getByLabel('추가 행동',{exact:true}).click();await page.getByRole('checkbox',{name:'수도원6 일꾼 구매',exact:true}).check();
- for(const id of g.market.blackDepot.filter(Boolean))await expect(page.locator(`[data-black-depot] [data-tile-id="${id}"]`)).toHaveAttribute('aria-disabled','true');
- const building=g.market.numberedDepots.flatMap(d=>d.slots).find(s=>s.tileId&&g.tiles[s.tileId].type==='building')!.tileId!;await page.locator(`[data-depot] [data-tile-id="${building}"]`).click();await expect.poll(async()=>(await state(page)).players[0].storage).toContain(building);const after=await state(page);expect(after.players[0].workers).toBe(g.players[0].workers-2);expect(after.players[0].silver).toBe(g.players[0].silver);expect(after.dice).toEqual(g.dice);expect(after.turn.monasterySixUsed).toBe(true);
+ const monastery={type:'monastery',number:6,back:'matching-color'} as const;const g=placed(vineFixture(),0,monastery);await local(page,g);
+ expect(directActions(g,'seat-1').filter(a=>a.type==='use-monastery-six').every(a=>a.type==='use-monastery-six'&&!g.market.blackDepot.includes(a.tileId))).toBe(true);
+ const building=g.market.numberedDepots.flatMap(d=>d.slots).find(s=>s.tileId&&g.tiles[s.tileId].type==='building')!.tileId!;await purchaseTile(page.locator(`[data-depot] [data-tile-id="${building}"]`));await expect.poll(async()=>(await state(page)).players[0].storage).toContain(building);const after=await state(page);expect(after.players[0].workers).toBe(g.players[0].workers-2);expect(after.players[0].silver).toBe(g.players[0].silver);expect(after.dice).toEqual(g.dice);expect(after.turn.monasterySixUsed).toBe(true);
 });
 
 test('vineyard shop distinguishes the free reward from an explicit silver purchase',async({page})=>{
  const g=blackVineFixture(),saved=serializeSavedGame({format:'burgundy-local-v1',randomAlgorithm:'counter-v1',game:g,logs:[],view:{zoom:1,focus:false,table:true,boardZooms:{}}});
  for(const paid of [false,true]){
-  if(!paid)await local(page,g);else{await page.evaluate(s=>localStorage.setItem('burgundy-expanded:local-v1',s),saved);await page.reload();if(await page.locator('.direct-special').getAttribute('open')===null)await page.getByLabel('추가 행동',{exact:true}).click();await page.getByRole('checkbox',{name:'보드에서 은화 구매 선택',exact:true}).check();}
-  await page.getByRole('button',{name:`포도 상점 ${g.vineyards!.store[0]}`,exact:true}).click();await expect.poll(async()=>(await state(page)).players[0].vineyardReserve?.length??0).toBe(1);const after=await state(page);expect(after.players[0].silver).toBe(g.players[0].silver-(paid?2:0));expect(after.turn.blackPurchaseUsed).toBe(paid);expect(after.dice).toEqual(g.dice);if(paid)expect(after.turn.pendingChoice!.id).toBe(g.turn.pendingChoice!.id);else expect(after.turn.pendingChoice?.id).not.toBe(g.turn.pendingChoice!.id);
+  if(!paid)await local(page,g);else{await page.evaluate(s=>localStorage.setItem('burgundy-expanded:local-v1',s),saved);await page.reload();}
+  const grape=page.getByRole('button',{name:`포도 상점 ${g.vineyards!.store[0]}`,exact:true});if(paid)await purchaseTile(grape);else await grape.click();await expect.poll(async()=>(await state(page)).players[0].vineyardReserve?.length??0).toBe(1);const after=await state(page);expect(after.players[0].silver).toBe(g.players[0].silver-(paid?2:0));expect(after.turn.blackPurchaseUsed).toBe(paid);expect(after.dice).toEqual(g.dice);if(paid)expect(after.turn.pendingChoice!.id).toBe(g.turn.pendingChoice!.id);else expect(after.turn.pendingChoice?.id).not.toBe(g.turn.pendingChoice!.id);
  }
 });

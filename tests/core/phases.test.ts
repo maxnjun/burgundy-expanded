@@ -28,7 +28,7 @@ test("a complete 25-round 2/3/4-player exercise reaches final scoring and a winn
     }
     assert.equal(rounds,25); assert.equal(phases,5); assert.equal(actions,count*50);
     assert.equal(validateCoreState(state).valid,true);
-    assert.equal(state.players[0].victoryPoints,54); // goods3 + silver1 + floor(101 workers/2)
+    assert.equal(state.players[0].victoryPoints,106); // goods 3 + silver 1×2 + workers 101
     const result = checkCoreGameEnd(state); assert.ok(result.ok && result.value.ended); assert.equal(result.value.winnerIds.length,1);
     const saved = { format: "burgundy-local-v1" as const, randomAlgorithm: "counter-v1" as const, game: state, logs: [], view: { zoom: 1, focus: false, boardZooms: {} } };
     assert.deepEqual(parseSavedGame(serializeSavedGame(saved)), saved);
@@ -79,7 +79,7 @@ test("mine income and monastery 2 workers apply to placed tiles including phase 
   s.players[0].duchy.cells.push({id:"monk",coord:{q:2,r:0},terrain:"monastery",number:2,regionId:"monk",tileId:"monk"});
   const next=act(s,{type:"advance-phase",playerId:"p1"});
   assert.equal(next.players[0].silver,4); assert.equal(next.players[0].workers,2);
-  assert.equal(next.players[0].victoryPoints,8); // three goods + four silver + one worker pair
+  assert.equal(next.players[0].victoryPoints,13); // goods 3 + silver 4×2 + workers 2
   assert.equal(applyCoreAction(next,{type:"advance-phase",playerId:"p1"}).ok,false);
   assert.deepEqual(finalScore(next,next.players[0]),{ok:true,value:next.finalScores![0]});
 });
@@ -127,4 +127,13 @@ test("all five goods of a phase remain public in order through each round and sa
   g=act(g,{type:'advance-phase',playerId:orderedPlayers(g)[0]});
  }
  assert.equal(g.status,'finished');
+});
+
+test("seven workers and five silver are worth 17 points in preview and settlement", () => {
+ const game=phaseEnd(),player=game.players[0];game.turn.phase="E";player.goods=[];player.workers=7;player.silver=5;
+ const preview=finalScore(game,player);assert.ok(preview.ok);
+ assert.deepEqual(preview.value.finalAdditions.map(entry=>[entry.category,entry.points]),[["remaining-goods",0],["remaining-silver",10],["remaining-workers",7]]);
+ const finished=act(game,{type:"advance-phase",playerId:"p1"});
+ assert.equal(finished.players[0].victoryPoints,17);
+ assert.equal(finished.finalScores![0].total,17);
 });
