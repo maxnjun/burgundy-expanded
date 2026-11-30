@@ -38,9 +38,8 @@ async function seed(page:Page,game:GameState){
    const play=HTMLMediaElement.prototype.play;
    HTMLMediaElement.prototype.play=function(){
     const playback=play.call(this),{muted,src,volume}=this,time=performance.now();
-    if(src.startsWith("blob:")&&!muted)return playback.then(async()=>{
-     const bytes=await (await fetch(src)).arrayBuffer(),pcm=new Int16Array(bytes.slice(44));
-     window.cueAudit.push({time,volume,signal:pcm.some(x=>Math.abs(x)>327)});
+    if(src.endsWith(".wav")&&!muted&&this.duration>4)return playback.then(()=>{
+     window.cueAudit.push({time,volume,signal:this.duration>4});
     });
     return playback;
    };

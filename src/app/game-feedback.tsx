@@ -1,6 +1,7 @@
 "use client";
 
 import {useSyncExternalStore} from "react";
+import {assetUrl} from "./runtime-assets";
 
 const key = "burgundy-expanded:game-feedback-v1";
 const speeds = {off:0, fast:.5, normal:1, slow:1.5} as const;
@@ -55,9 +56,16 @@ export type Cue = keyof typeof cues;
 const rewards = new Set<Cue>(["region","color","points","phase","finish"]);
 const last = new Map<Cue,number>();
 const buffers = new Map<Cue,AudioBuffer>();
-const waves=new Map<Cue,string>();
 const rate=22050;
-type MediaChannel={element:HTMLAudioElement;ready:boolean;priming:boolean;pending?:{cue:Cue;preview:boolean;at:number}};
+const mediaUrl=assetUrl("/assets/audio/game-actions.wav");
+// Seconds in the bundled PCM recording of the same synthesized cues.
+const segments:Record<Cue,readonly [number,number]>={
+ take:[0,.096],place:[.121,.105],dice:[.251,.685],silver:[.961,.203],goods:[1.189,.070],
+ sell:[1.284,.112],worker:[1.421,.109],shield:[1.555,.160],vine:[1.740,.113],trade:[1.878,.053],
+ discard:[1.956,.150],region:[2.131,.273],color:[2.429,.426],points:[2.880,.160],undo:[3.065,.210],
+ phase:[3.300,.460],finish:[3.785,.660],
+};
+type MediaChannel={element:HTMLAudioElement;ready:boolean;priming:boolean;timer?:ReturnType<typeof setTimeout>;pending?:{cue:Cue;preview:boolean;at:number}};
 const media:MediaChannel[]=[];
 let audio:AudioContext|undefined;
 let mixer:GainNode|undefined;
@@ -81,12 +89,12 @@ export function unlockFeedback(event:Event){
   try {
     const Context = window.AudioContext ?? (window as Window & {webkitAudioContext?:typeof AudioContext}).webkitAudioContext;
     if(!Context){
-      while(media.length<2)media.push({element:new Audio(),ready:false,priming:false});
+      while(media.length<2)media.push({element:new Audio(mediaUrl),ready:false,priming:false});
       for(const channel of media){
         if(channel.ready||channel.priming)continue;
         const {element}=channel;
         channel.priming=true;
-        element.src=wave("trade");element.muted=true;
+        element.muted=true;
         void element.play().then(()=>{
           element.pause();channel.ready=true;
           const pending=channel.pending;delete channel.pending;
@@ -127,20 +135,6 @@ function samples(cue:Cue){
   return out;
 }
 
-function wave(cue:Cue){
-  const previous=waves.get(cue);
-  if(previous)return previous;
-  const pcm=samples(cue),bytes=new ArrayBuffer(44+pcm.length*2),header=new DataView(bytes);
-  const word=(offset:number,text:string)=>{for(let i=0;i<text.length;i++)header.setUint8(offset+i,text.charCodeAt(i));};
-  word(0,"RIFF");header.setUint32(4,bytes.byteLength-8,true);word(8,"WAVEfmt ");header.setUint32(16,16,true);
-  header.setUint16(20,1,true);header.setUint16(22,1,true);header.setUint32(24,rate,true);header.setUint32(28,rate*2,true);
-  header.setUint16(32,2,true);header.setUint16(34,16,true);word(36,"data");header.setUint32(40,pcm.length*2,true);
-  for(let i=0;i<pcm.length;i++)header.setInt16(44+i*2,Math.max(-1,Math.min(1,pcm[i]))*32767,true);
-  const url=URL.createObjectURL(new Blob([bytes],{type:"audio/wav"}));
-  waves.set(cue,url);
-  return url;
-}
-
 export function playCue(cue:Cue,preview=false):(()=>void)|undefined {
   const p=feedbackPreference(), reward=rewards.has(cue), master=masterSoundGain();
   if(!master || !p.actionVolume || !(reward?p.rewards:p.actions) || document.hidden)return;
@@ -152,10 +146,13 @@ export function playCue(cue:Cue,preview=false):(()=>void)|undefined {
     if(!channel)return;
     if(!channel.ready){if(channel.priming)channel.pending={cue,preview,at:now};return;}
     last.set(cue,now);
-    const {element}=channel;
-    element.src=wave(cue);element.volume=level;element.muted=false;
-    void element.play().catch(()=>{channel.ready=false;});
-    return ()=>element.pause();
+    const {element}=channel,[start,duration]=segments[cue];
+    clearTimeout(channel.timer);
+    element.currentTime=start;element.volume=level;element.muted=false;
+    const timer=setTimeout(()=>{if(channel.timer===timer)element.pause();},duration*1000+12);
+    channel.timer=timer;
+    void element.play().catch(()=>{if(channel.timer===timer)channel.ready=false;});
+    return ()=>{if(channel.timer===timer){clearTimeout(timer);element.pause();}};
   }
   if(audio.state!=="running")return;
   last.set(cue,now);
