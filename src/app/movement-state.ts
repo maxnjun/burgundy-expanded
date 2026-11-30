@@ -70,7 +70,7 @@ export function movementDiff(before:MotionFrame,after:MotionFrame){
   const sale=to?.zone==="sold"||to?.zone==="trade";
   const shield=id.startsWith("shield:"),vine=(to??from)?.key.startsWith("vine:"),goods=from?.zone.startsWith("goods-")||to?.zone.startsWith("goods-");
   const cue:Cue=rewound?"undo":discard?"discard":shield?"shield":sale?to.zone==="trade"?"trade":"sell":goods?"goods":to?.zone==="bonus-held"?"color":to?.zone==="candy"?"region":to?.zone==="estate"||to?.zone==="vineyard"?vine?"vine":"place":"take";
-  transfers.push({id,from,to,cue,duration:rewound||discard?300:shield?500:400,vanish:discard||to?.zone==="sold"});
+  transfers.push({id,from,to,cue,duration:rewound||discard?300:goods||sale?400:500,vanish:discard||to?.zone==="sold"});
  }
  // Free the old storage slot before the replacement arrives and keep the goods stack stagger short.
  const discardedPlayers=new Set(transfers.filter(t=>t.vanish&&t.from?.zone==="storage").map(t=>t.from?.player));

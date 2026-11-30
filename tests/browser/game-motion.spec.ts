@@ -1,5 +1,5 @@
-import {expect,test,type Page} from "@playwright/test";
-import {setup} from "../fixtures/shields";
+import {expect,test,type Page,type TestInfo,type Locator} from "@playwright/test";
+import {placed,setup,step} from "../fixtures/shields";
 import {customGame,customMount,moveTile} from "../fixtures/custom-rules";
 import {completionReady,completionAction} from "../fixtures/estate-bonuses";
 import {setupCustomTrade} from "../../src/game/custom-trade-routes";
@@ -8,17 +8,18 @@ import {directActions} from "../../src/game/direct-actions";
 import type {GameState} from "../../src/game/types";
 import {movementDiff,localMotionFrame} from "../../src/app/movement-state";
 import {shieldLayout} from "../../src/game/shields";
-import {step} from "../fixtures/shields";
+import {join} from "node:path";
+import {prepareTileEffect} from "../../src/game/core/effects";
 
 type Flight={id:string;time:number;duration:number;end:string;x:number;y:number;opacity:string;landed?:number};
 type Note={time:number;signal:boolean;volume:number};
-declare global {interface Window {flightAudit:Flight[]; cueAudit:Note[]}}
+declare global {interface Window {flightAudit:Flight[]; cueAudit:Note[];recordRequestedScroll:(method:string)=>void}}
 
 const stored=(page:Page)=>page.evaluate(()=>JSON.parse(localStorage.getItem("burgundy-expanded:local-v1")!).game as GameState);
 const capture=(page:Page)=>page.evaluate(()=>({flights:window.flightAudit,notes:window.cueAudit}));
 
-async function seed(page:Page,game:GameState){
- const text=serializeSavedGame({format:"burgundy-local-v1",randomAlgorithm:"counter-v1",game,logs:[],view:{zoom:.6,commonZoom:.5,hotseat:true,focus:false,table:true,boardZooms:{}}});
+async function seed(page:Page,game:GameState,view:{zoom?:number;hotseat?:boolean;computerPlayerIds?:string[];computerPaused?:boolean}={}){
+ const text=serializeSavedGame({format:"burgundy-local-v1",randomAlgorithm:"counter-v1",game,logs:[],view:{zoom:.6,commonZoom:.5,hotseat:true,focus:false,table:true,boardZooms:{},...view}});
  await page.addInitScript(save=>{
   if(!sessionStorage.getItem("motion-seeded")){
    localStorage.setItem("burgundy-expanded:local-v1",save);
@@ -62,7 +63,8 @@ async function seed(page:Page,game:GameState){
   }
  },text);
  await page.goto("/");
- await expect(page.locator("main")).toHaveAttribute("data-hotseat","true");
+ await expect(page.locator("main")).toHaveAttribute("data-hotseat",String(view.hotseat??true));
+ await expect.poll(async()=>(await stored(page)).revision).toBe(game.revision);
 }
 
 test("physical tile acquisition uses measured endpoints, lands, and Undo flies back",async({page})=>{
@@ -83,7 +85,7 @@ test("physical tile acquisition uses measured endpoints, lands, and Undo flies b
  await expect.poll(async()=>(await stored(page)).players[0].storage).toContain(tileId);
  const dest=page.locator(`.estate-keyspaces [data-motion-piece="tile:${tileId}"]`);
  const motion=(await capture(page)).flights.find(f=>f.id===tileId);
- expect(motion).toMatchObject({duration:400,opacity:"none"});
+ expect(motion).toMatchObject({duration:500,opacity:"none"});
  expect(Math.abs(motion!.x-box.x)).toBeLessThan(4);expect(Math.abs(motion!.y-box.y)).toBeLessThan(4);
  await expect(dest).not.toHaveAttribute("data-motion-hidden",/.+/);
  await expect(source).toHaveCount(0);
@@ -96,13 +98,185 @@ test("physical tile acquisition uses measured endpoints, lands, and Undo flies b
  expect(landing.notes[0].time-landedAt).toBeLessThan(100);
  await page.getByRole("button",{name:"이전 행동으로",exact:true}).first().click();
  await expect.poll(async()=>(await stored(page)).players[0].storage).not.toContain(tileId);
- expect((await capture(page)).flights.filter(f=>f.id===tileId).map(f=>f.duration)).toEqual([400,300]);
+ expect((await capture(page)).flights.filter(f=>f.id===tileId).map(f=>f.duration)).toEqual([500,300]);
  await expect(source).toHaveCount(1);
 });
 
 function assertTake(action:ReturnType<typeof directActions>[number]|undefined):asserts action is Extract<ReturnType<typeof directActions>[number],{type:"use-die"}>&{intent:{kind:"take-tile";tileId:string}}{
  if(action?.type!=="use-die"||action.intent.kind!=="take-tile")throw new Error("Expected a legal supply action");
 }
+
+async function pauseFlight(page:Page,id:string){
+ await page.evaluate(tileId=>{
+  const animate=Element.prototype.animate;
+  Element.prototype.animate=function(...args){
+   const animation=animate.apply(this,args);
+   if(this instanceof HTMLElement&&this.dataset.flight===tileId)animation.pause();
+   return animation;
+  };
+ },id);
+ const sprite=page.locator(`[data-flight="${id}"]`);
+ return sprite;
+}
+
+async function motionEvidence(page:Page,sprite:Locator,label:string,info:TestInfo){
+ if(process.env.MOTION_EVIDENCE)for(const [index,progress] of [.04,.18,.42,.82].entries()){
+  await sprite.evaluate((node,fraction)=>{
+   const animation=node.getAnimations()[0];
+   animation.pause();
+   animation.currentTime=Number(animation.effect!.getTiming().duration)*fraction;
+  },progress);
+  await page.screenshot({path:join(process.env.MOTION_EVIDENCE,`${info.project.name}-${label}-${index+1}.png`)});
+ }
+ await sprite.evaluate(node=>node.getAnimations()[0].play());
+}
+
+test("a tile leaves the screen toward the actual offscreen storage, without scrolling",async({page},info)=>{
+ const game=setup();
+ const action=directActions(game,"seat-1").find(a=>a.type==="use-die"&&a.intent.kind==="take-tile"&&a.adjustment.workersSpent===0);
+ assertTake(action);
+ const id=action.intent.tileId;
+ await seed(page,game);
+ const die=game.dice.players["seat-1"].findIndex(d=>d.id===action.dieId)+1;
+ await page.getByRole("button",{name:new RegExp(`^행동 주사위 ${die} 눈`)}).click();
+ const source=page.locator(`.common-board-panel [data-motion-piece="tile:${id}"]`);
+ const hit=source.locator("..").locator("[data-supply-hit]");
+ await hit.evaluate(el=>el.scrollIntoView({block:"center"}));
+ const sprite=await pauseFlight(page,id);
+ const requestedScrolls:string[]=[];
+ await page.exposeFunction("recordRequestedScroll",(method:string)=>requestedScrolls.push(method));
+ await page.evaluate(()=>{
+  const record=window.recordRequestedScroll;
+  const intoView=Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView=function(...args){record("scrollIntoView");return intoView.apply(this,args);};
+  for(const method of ["scrollTo","scrollBy"] as const){
+   const scroll=window[method];
+   window[method]=function(...args:unknown[]){record(method);Reflect.apply(scroll,window,args);};
+  }
+ });
+ await hit.click();
+ const destination=page.locator(`[data-player-id="seat-1"] .estate-keyspaces [data-motion-piece="tile:${id}"]`);
+ await expect(sprite).toHaveCount(1);
+ const route=await sprite.evaluate((node,tileId)=>{
+  const target=document.querySelector(`[data-player-id="seat-1"] .estate-keyspaces [data-motion-piece="tile:${tileId}"]`)!;
+  const animation=node.getAnimations()[0],effect=animation.effect as KeyframeEffect,frame=effect.getKeyframes().at(-1)!;
+  const matrix=new DOMMatrix(String(frame.transform));
+  const spriteBox=(node as HTMLElement).style;
+  return {duration:effect.getTiming().duration,x:parseFloat(spriteBox.left)+parseFloat(spriteBox.width)/2+matrix.m41,
+   y:parseFloat(spriteBox.top)+parseFloat(spriteBox.height)/2+matrix.m42,targetY:target.getBoundingClientRect().top,opacity:frame.opacity,screenY:visualViewport!.offsetTop+visualViewport!.height};
+ },id);
+ expect(route.targetY).toBeGreaterThanOrEqual(route.screenY);
+ expect(route.y).toBeGreaterThan(route.screenY);
+ expect(route.opacity).toBe("1");
+ expect(route.duration).toBe(500);
+ await motionEvidence(page,sprite,"offscreen-acquire",info);
+ await expect(sprite).toHaveCount(0);
+ await expect(destination).not.toHaveAttribute("data-motion-hidden",/.+/);
+ expect(requestedScrolls).toEqual([]);
+});
+
+test("placement at 150% enters from the hidden storage edge and tracks the chosen cell through scroll",async({page},info)=>{
+ const game=completionReady(),action=completionAction(game);
+ if(action.type!=="use-die"||action.intent.kind!=="place-tile")throw new Error("Need placement fixture");
+ const {tileId,cellId}=action.intent;
+ await page.setViewportSize({width:page.viewportSize()!.width,height:520});
+ await seed(page,game,{zoom:1.5});
+ const estate=page.locator('[data-player-id="seat-1"]');
+ const storage=estate.locator(`.estate-keyspaces [data-motion-piece="tile:${tileId}"]`);
+ const cell=estate.locator(`[data-estate-cell="${cellId}"]`);
+ await page.getByRole("button",{name:/^행동 주사위 1 눈/}).click();
+ await storage.locator("xpath=ancestor::button[1]").click();
+ const old=await storage.evaluate(el=>{const r=el.getBoundingClientRect();return {x:r.x+scrollX,y:r.y+scrollY,width:r.width,height:r.height};});
+ await cell.evaluate(el=>el.scrollIntoView({block:"center",inline:"nearest"}));
+ const sprite=await pauseFlight(page,tileId);
+ await cell.click();
+ const destination=cell.locator(`[data-motion-piece="tile:${tileId}"]`);
+ const route=await sprite.evaluate((el,{x,y,width,height})=>{
+  const from=el.getBoundingClientRect(),view=visualViewport!;
+  return {edge:from.top>=view.offsetTop+view.height-1||from.bottom<=view.offsetTop+1||from.left>=view.offsetLeft+view.width-1||from.right<=view.offsetLeft+1,
+   sameSide:Math.sign(from.y+from.height/2-innerHeight/2)===Math.sign(y-scrollY+height/2-innerHeight/2)||
+    Math.sign(from.x+from.width/2-innerWidth/2)===Math.sign(x-scrollX+width/2-innerWidth/2)};
+ },old);
+ expect(route).toEqual({edge:true,sameSide:true});
+ await expect(destination).toHaveAttribute("data-motion-hidden",/.+/);
+ await page.evaluate(()=>scrollBy(0,36));
+ await expect.poll(async()=>sprite.evaluate(el=>{
+  const node=el as HTMLElement,final=(node.getAnimations()[0].effect as KeyframeEffect).getKeyframes().at(-1)!;
+  const matrix=new DOMMatrix(String(final.transform));
+  const target=document.querySelector('[data-motion-hidden][data-estate-art]')?.getBoundingClientRect();
+  return target?Math.abs(parseFloat(node.style.top)+parseFloat(node.style.height)/2+matrix.m42-target.y-target.height/2):Infinity;
+ })).toBeLessThan(2);
+ await motionEvidence(page,sprite,"offscreen-place",info);
+ await expect(sprite).toHaveCount(0);
+ await expect(destination).not.toHaveAttribute("data-motion-hidden",/.+/);
+ await expect.poll(async()=>(await capture(page)).notes.length).toBeGreaterThan(0);
+});
+
+test("a ship goods gain and a subsequent sale animate goods, silver, points and workers",async({page},info)=>{
+ let game=placed(setup(),0,{type:"ship",back:"matching-color"});
+ const ship=game.players[0].duchy.cells.find(c=>c.tileId&&game.tiles[c.tileId].type==="ship")!.tileId!;
+ game={...game,
+  players:game.players.map((p,i)=>i?p:{...p,goods:[]}),
+  dice:{...game.dice,players:{...game.dice.players,"seat-1":[{...game.dice.players["seat-1"][0],value:1},game.dice.players["seat-1"][1]]}},
+  market:{...game.market,numberedDepots:game.market.numberedDepots.map(d=>d.number===1?{...d,goods:[{id:"motion-a",type:1},{id:"motion-b",type:1}]}:d)}};
+ game=prepareTileEffect(game,"seat-1",ship);
+ await seed(page,game,{hotseat:false});
+ const [one,two]=["motion-a","motion-b"];
+ const acquire=await pauseFlight(page,one);
+ await page.locator('[data-goods-space="1"]').click();
+ await expect(acquire).toHaveCount(1);
+ await expect.poll(async()=>(await stored(page)).players[0].goods[0]?.tiles.length).toBe(2);
+ await motionEvidence(page,acquire,"goods-acquire",info);
+ await expect(acquire).toHaveCount(0);
+ await page.getByRole("button",{name:/^행동 주사위 1 눈/}).click();
+ await page.locator('.player-goods-storage').getByRole("button",{name:/ 1번 상품 2개 판매$/}).click();
+ await expect(acquire).toHaveCount(1);
+ const exit=await acquire.evaluate(el=>{
+  const node=el as HTMLElement,final=(node.getAnimations()[0].effect as KeyframeEffect).getKeyframes().at(-1)!;
+  const matrix=new DOMMatrix(String(final.transform)),view=visualViewport!;
+  const {left,top,width,height}=node.style;
+  const x=parseFloat(left)+parseFloat(width)/2+matrix.m41,y=parseFloat(top)+parseFloat(height)/2+matrix.m42;
+  return final.opacity==="1"&&(x>view.offsetLeft+view.width||x<view.offsetLeft||y>view.offsetTop+view.height||y<view.offsetTop);
+ });
+ expect(exit).toBe(true);
+ await motionEvidence(page,acquire,"goods-sale",info);
+ await expect.poll(async()=>(await capture(page)).flights.map(f=>f.id)).toEqual(expect.arrayContaining([one,two,"seat-1:silver","seat-1:points:value"]));
+ await expect.poll(async()=>(await stored(page)).players[0].soldGoods.length).toBe(2);
+ await page.getByRole("button",{name:/^행동 주사위 2 눈/}).click();
+ await page.getByLabel("일꾼 자원",{exact:true}).click();
+ await expect.poll(async()=>(await capture(page)).flights.map(f=>f.id)).toContain("seat-1:worker");
+});
+
+test("a black tile purchase and Undo fly in opposite directions",async({page},info)=>{
+ const game=setup(4),purchase=directActions(game,"seat-1").find(a=>a.type==="buy-black-tile");
+ if(!purchase)throw new Error("Need silver purchase fixture");
+ const {tileId}=purchase;
+ await seed(page,game);
+ const hit=page.locator(`.common-board-panel [data-tile-id="${tileId}"] [data-supply-hit]`);
+ await page.getByLabel("보드에서 은화 구매 선택",{exact:true}).check();
+ await hit.evaluate(el=>el.scrollIntoView({block:"center"}));
+ const sprite=await pauseFlight(page,tileId);
+ await hit.click();
+ await expect(sprite).toHaveCount(1);
+ await motionEvidence(page,sprite,"black-buy",info);
+ await expect(sprite).toHaveCount(0);
+ await expect.poll(async()=>(await stored(page)).players[0].silver).toBe(game.players[0].silver-2);
+ await page.getByRole("button",{name:"이전 행동으로",exact:true}).first().evaluate(button=>(button as HTMLElement).focus({preventScroll:true}));
+ await page.keyboard.press("Enter");
+ await expect(sprite).toHaveCount(1);
+ await expect(sprite).toHaveClass(/game-motion-undo/);
+ await motionEvidence(page,sprite,"black-undo",info);
+ await expect.poll(async()=>(await stored(page)).players[0].silver).toBe(game.players[0].silver);
+});
+
+test("computer actions use the same DOM movement in a three-player hotseat game",async({page})=>{
+ const game=completionReady(3),id=game.turn.activePlayerId!;
+ await page.setViewportSize({width:page.viewportSize()!.width,height:2250});
+ await seed(page,game,{computerPlayerIds:[id],computerPaused:true});
+ await page.getByRole("button",{name:"AI 계속 진행"}).click();
+ await expect.poll(async()=>(await stored(page)).revision).toBeGreaterThan(game.revision);
+ await expect.poll(async()=>(await capture(page)).flights.some(f=>f.duration===500||f.id===`${id}:worker`||f.id===`${id}:silver`)).toBe(true);
+});
 
 test("speed and sound persist, off keeps confirmation audio, reduced motion avoids flights",async({page})=>{
  const g=setup();await seed(page,g);
@@ -126,7 +300,7 @@ test("speed and sound persist, off keeps confirmation audio, reduced motion avoi
  expect((await capture(page)).notes).toHaveLength(0);
  await page.getByLabel("애니메이션 속도").selectOption("slow");
  await page.getByRole("checkbox",{name:"전체 효과음",exact:true}).uncheck();
- await settings.click();
+ await settings.press("Enter");
  await expect(page.getByLabel("애니메이션 속도")).toBeHidden();
  await page.emulateMedia({reducedMotion:"reduce"});
  await page.getByRole("button",{name:/^행동 주사위 2 눈/}).click();
