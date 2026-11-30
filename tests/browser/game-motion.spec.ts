@@ -126,8 +126,9 @@ test("speed and sound persist, off keeps confirmation audio, reduced motion avoi
  expect((await capture(page)).notes).toHaveLength(0);
  await page.getByLabel("애니메이션 속도").selectOption("slow");
  await page.getByRole("checkbox",{name:"전체 효과음",exact:true}).uncheck();
- await page.emulateMedia({reducedMotion:"reduce"});
  await settings.click();
+ await expect(page.getByLabel("애니메이션 속도")).toBeHidden();
+ await page.emulateMedia({reducedMotion:"reduce"});
  await page.getByRole("button",{name:/^행동 주사위 2 눈/}).click();
  await page.getByRole("button",{name:"일꾼 자원",exact:true}).click();
  await expect.poll(async()=>(await stored(page)).players[0].workers).toBe(g.players[0].workers+4);
