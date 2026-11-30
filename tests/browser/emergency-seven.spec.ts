@@ -20,16 +20,21 @@ const step=(s:GameState,a:GameAction)=>{const r=applyCoreAction(s,a);if(!r.ok)th
 const target=(p:Page,id:string)=>p.locator(`.common-board-panel [data-tile-id="${id}"]`);
 async function load(p:Page,s:GameState,hotseat=false){
  const save=serializeSavedGame({format:'burgundy-local-v1',randomAlgorithm:'counter-v1',game:s,logs:[],...(hotseat?{undo:serializeTurnHistory(s,[],beginHistory(s,[],true))}:{}),view:{hotseat,zoom:1,focus:false,table:true,boardZooms:{}}});
- await p.addInitScript(save=>{if(!localStorage.getItem('burgundy-expanded:local-v1'))localStorage.setItem('burgundy-expanded:local-v1',save);},save);
+ await p.addInitScript(save=>{
+  if(!localStorage.getItem('burgundy-expanded:local-v1'))localStorage.setItem('burgundy-expanded:local-v1',save);
+  localStorage.setItem('burgundy-expanded:pinned-guidance-v1','off');
+ },save);
  await p.goto('/');await expect.poll(()=>current(p)).toEqual(s);
- await press(p.locator('.in-game-settings>summary'));await p.getByLabel('상단 턴 안내 따라오기',{exact:true}).uncheck();await press(p.locator('.in-game-settings>summary'));
+ await expect(p.locator('main')).toHaveAttribute('data-guidance-pinned','false');
+ await expect(p.locator('main')).toHaveAttribute('data-game-revision',String(s.revision));
 }
 
-test('single selects, double buys once, purchase panel stays open and undo restores resources',async({page},info)=>{
+test('a single tap spends nothing, a double gesture buys once and Undo restores resources',async({page},info)=>{
  const s=monasterySixFixture(),a=directActions(s,'seat-1').find(a=>a.type==='buy-black-tile')!;if(a.type!=='buy-black-tile')throw Error('silver fixture');await load(page,s);
  await expect(page.getByLabel('보드에서 은화 구매 선택',{exact:true})).toHaveCount(0);await press(target(page,a.tileId));expect(await current(page)).toEqual(s);
  await expect(page.getByRole('dialog',{name:'구매 방법 선택',exact:true})).toHaveCount(0);
- await target(page,a.tileId).scrollIntoViewIfNeeded();await press(target(page,a.tileId));await press(target(page,a.tileId));await expect.poll(()=>current(page)).toEqual(step(s,a));
+ await page.waitForTimeout(425);
+ await purchaseTile(target(page,a.tileId));await expect.poll(()=>current(page)).toEqual(step(s,a));
  await expect(page.getByLabel('사용 가능한 효과',{exact:true})).toContainText('구매 기회');await page.screenshot({path:info.outputPath('purchase-and-scores.png')});await press(page.getByRole('button',{name:'이전 행동으로',exact:true}));await expect.poll(()=>current(page)).toEqual(s);
  await page.getByLabel('행동 주사위 1 눈',{exact:false}).click();await page.getByLabel('일꾼 자원',{exact:true}).click();await expect.poll(async()=>(await current(page)).players[0].workers).toBe(s.players[0].workers+2);
 });
@@ -38,8 +43,10 @@ test('different tiles and scrolling never form a double purchase; monastery6 met
  const s=monasterySixFixture(),actions=directActions(s,'seat-1'),worker=actions.find(a=>a.type==='use-monastery-six'&&s.tiles[a.tileId].type==='ship')!;if(worker.type!=='use-monastery-six')throw Error('worker fixture');await load(page,s);
  const numbered=s.market.numberedDepots.flatMap(d=>d.slots.flatMap(x=>x.tileId?[x.tileId]:[])),other=numbered.find(id=>id!==worker.tileId)!;
  await press(target(page,other));await press(target(page,worker.tileId));expect(await current(page)).toEqual(s);
- const dialog=page.getByRole('dialog',{name:'구매 방법 선택',exact:true});await expect(dialog).toBeVisible();await expect(dialog.getByRole('button',{name:/일반 주사위/})).toBeVisible();await expect(dialog.getByRole('button',{name:/수도원 6번/})).toBeVisible();
- await press(dialog.getByRole('button',{name:/수도원 6번/}));await expect.poll(()=>current(page)).toEqual(step(s,worker));expect((await current(page)).players[0].workers).toBe(4);expect((await current(page)).dice).toEqual(s.dice);
+ await expect(page.getByRole('dialog',{name:'구매 방법 선택',exact:true})).toHaveCount(0);
+ await page.waitForTimeout(425);
+ await purchaseTile(target(page,worker.tileId));
+ await expect.poll(()=>current(page)).toEqual(step(s,worker));expect((await current(page)).players[0].workers).toBe(4);expect((await current(page)).dice).toEqual(s.dice);
  await press(page.getByRole('button',{name:'이전 행동으로',exact:true}));await expect.poll(()=>current(page)).toEqual(s);
  const silver=actions.find(a=>a.type==='buy-black-tile')!;if(silver.type!=='buy-black-tile')throw Error('silver');await target(page,silver.tileId).scrollIntoViewIfNeeded();await press(target(page,silver.tileId));await page.evaluate(()=>window.dispatchEvent(new Event('scroll')));await press(target(page,silver.tileId));expect(await current(page)).toEqual(s);
 });
@@ -47,8 +54,12 @@ test('different tiles and scrolling never form a double purchase; monastery6 met
 test('trade extra action restores after reload, updates earned points and never spends another die',async({page})=>{
  const before=tradeFixture('castle'),s=tradeStep(before,directSale(before));await load(page,before,true);await press(page.getByRole('button',{name:/^행동 주사위 1 눈/}));await press(page.getByRole('button',{name:new RegExp(` ${before.dice.players['seat-1'][0].value}번 상품 3개 판매$`)}));await expect.poll(()=>current(page)).toEqual(s);await page.reload();
  await expect(page.getByRole('region',{name:'현재 누적 점수'}).locator('[data-score-player="seat-1"]')).toContainText(`${s.players[0].victoryPoints}점`);
- await press(page.getByLabel('일꾼 자원',{exact:true}));const after=await current(page);expect(after.players[0].workers).toBe(s.players[0].workers+2);expect(after.dice).toEqual(s.dice);expect(after.tradeRoutes!.routes['seat-1'].sales).toHaveLength(1);
- await press(page.getByRole('button',{name:'이전 행동으로',exact:true}));await expect.poll(()=>current(page)).toEqual(before);
+ await press(page.getByLabel('일꾼 자원',{exact:true}));
+ await expect.poll(async()=>(await current(page)).players[0].workers).toBe(s.players[0].workers+2);
+ const after=await current(page);expect(after.dice).toEqual(s.dice);expect(after.tradeRoutes!.routes['seat-1'].sales).toHaveLength(1);
+ const previous=page.getByRole('button',{name:'이전 행동으로',exact:true});
+ await press(previous);await expect.poll(()=>current(page)).toEqual(s);
+ await press(previous);await expect.poll(()=>current(page)).toEqual(before);
 });
 
 for(const count of [2,3,4])test(`hotseat ${count}: visible shield upkeep, exact cost/return, all scores and reload`,async({page},info)=>{
@@ -70,7 +81,7 @@ test('create response lost: one persisted room, same identity retry, peer sync a
   const path=join(server.directory,files[0]),raw=JSON.parse(await readFile(path,'utf8')),s=monasterySixFixture();raw.game=s;raw.lobby=undefined;raw.logs=[];raw.history=beginHistory(s,[],true);await writeFile(path,JSON.stringify(raw));
   await peer.addInitScript(s=>localStorage.setItem('burgundy-online-seat-v1',JSON.stringify(s)),{id,token:guest.token});const other=await peer.newPage();await page.reload();await other.goto('/online');for(const p of [page,other]){await expect(p.locator('[data-game-revision]')).toHaveAttribute('data-game-revision',String(s.revision));await expect(p.getByRole('region',{name:'현재 누적 점수'})).toContainText('상대 점수');}
   const a=directActions(s,'seat-1').find(a=>a.type==='buy-black-tile')!;if(a.type!=='buy-black-tile')throw Error('silver');await press(page.locator('.in-game-settings>summary'));await page.getByLabel('상단 턴 안내 따라오기',{exact:true}).uncheck();await press(page.locator('.in-game-settings>summary'));
-  await target(page,a.tileId).scrollIntoViewIfNeeded();await press(target(page,a.tileId));await press(target(page,a.tileId));for(const p of [page,other])await expect(p.locator('[data-game-revision]')).toHaveAttribute('data-game-revision',String(s.revision+1));
+  await purchaseTile(target(page,a.tileId));for(const p of [page,other])await expect(p.locator('[data-game-revision]')).toHaveAttribute('data-game-revision',String(s.revision+1));
   expect(JSON.parse(await readFile(path,'utf8')).game).toEqual(step(s,a));await expect(page.getByLabel('되돌리기 가능 범위')).toHaveCount(0);await page.reload();await other.reload();await expect(page.locator('[data-game-revision]')).toHaveAttribute('data-game-revision',String(s.revision+1));await press(page.getByRole('button',{name:'이전 행동으로',exact:true}));await expect.poll(async()=>JSON.parse(await readFile(path,'utf8')).game.turn.blackPurchaseUsed).toBe(false);
  }finally{await page.goto('about:blank');await peer.close();await server.close();}
 });
@@ -100,6 +111,7 @@ test('landscape touch help leaves the purchase tile uncovered for the second tap
  test.skip(!info.project.use.hasTouch,'Touch hit testing');await page.setViewportSize({width:866,height:364});const s=monasterySixFixture(),a=directActions(s,'seat-1').find(a=>a.type==='buy-black-tile')!;if(a.type!=='buy-black-tile')throw Error('silver');await load(page,s);
  const tile=target(page,a.tileId);await press(tile);await expect(page.getByRole('dialog',{name:'타일 효과 설명',exact:true})).toBeVisible();
  expect(await tile.evaluate(e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})).toBe(true);
+ await page.waitForTimeout(425);
  await purchaseTile(tile);await expect.poll(()=>current(page)).toEqual(step(s,a));
 });
 
@@ -111,14 +123,28 @@ test('choosing ordinary die at full storage never switches to monastery6',async(
 });
 
 test('last upkeep after auto advance restores the exact phase and market after refresh',async({page},info)=>{
- const game=startPhase(mount(setup(2),3));await load(page,game,true);
+ const game=startPhase(mount(setup(2),3));
+ await load(page,game,true);
  const heading=page.locator('.turn-heading'),prior=page.getByRole('button',{name:'이전 행동으로',exact:true});
  const original=await current(page),choice=original.turn.pendingChoice!;
  const pay={type:'resolve-choice',playerId:choice.playerId,choiceId:choice.id,optionId:choice.options.find(o=>o.id==='pay:3:worker')!.id} as const;
  const advanced=step(step(original,pay),{type:'advance-phase',playerId:'seat-1'});
- async function payLast(){await press(page.getByRole('button',{name:'방패 유지',exact:true}));await press(page.getByRole('button',{name:'일꾼 1개 (방패3)',exact:true}));await expect.poll(()=>current(page)).toEqual(advanced);}
+ async function payLast(){
+  for(const name of ['방패 유지','일꾼 1개 (방패3)']){
+   const button=page.getByRole('button',{name,exact:true});
+   await button.evaluate(el=>el.scrollIntoView({block:'center',inline:'nearest'}));
+   await press(button);
+  }
+  await expect.poll(()=>current(page)).toEqual(advanced);
+ }
  await expect(heading).toContainText('A페이즈 5라운드 규칙A');await payLast();await expect(heading).toContainText('B페이즈 1라운드');
- await page.reload();await expect(prior).toBeEnabled();await press(prior);await expect.poll(()=>current(page)).toEqual(original);
+ await expect(prior).toBeEnabled();
+ await expect.poll(()=>page.evaluate(()=>{
+  const text=localStorage.getItem('burgundy-expanded:turn-history-v1');
+  return text?JSON.parse(text).history.boundaryOwner:null;
+ })).toBe(choice.playerId);
+ await page.reload();await expect(heading).toContainText('B페이즈 1라운드');
+ await expect(prior).toBeEnabled();await press(prior);await expect.poll(()=>current(page)).toEqual(original);
  await page.locator('.direct-toolbar').screenshot({path:info.outputPath('phase-undo-panel.png')});
  await payLast();await press(page.getByRole('button',{name:'주사위 굴리기',exact:true}));await expect.poll(async()=>(await current(page)).turn.stage).toBe('player-turn');
  await expect(prior).toBeDisabled();

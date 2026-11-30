@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {vineFixture} from '../fixtures/vineyards';
 import {serializeSavedGame} from '../../src/game/save';
 import {beginHistory} from '../../src/game/turn-history';
+import {assetUrl} from '../../src/app/runtime-assets';
 import {isolatedRooms} from './isolated-rooms';
 
 const key='burgundy-expanded:design-1-v1';
@@ -159,7 +160,7 @@ test('Design 1 defaults OFF, switches all surfaces instantly, persists, restores
  const original=await appearance(page);expect(original.terrains).toBe(0);expect(original.vines).toBe(0);expect(original.die).toBe('#fffbea');expect(original.raised).toBeNull();expect(original.grid).toBe('#e7dfbc');expect(original.wood).toBe('none');expect(original.grain).toBe('23');
  expect(original.layers).toEqual(['rgb(241, 223, 160)','rgb(212, 220, 176)','rgb(171, 191, 149)','rgb(127, 157, 118)']);
  const estate=page.locator('.estate-panel').first();await estate.screenshot({path:info.outputPath('design-off.png')});
- await select(page,true);const enabled=await appearance(page);expect(enabled.terrains).toBeGreaterThan(0);expect(enabled.vines).toBe(48);expect(enabled.raised).toBe('true');expect(enabled.wood).toContain('wood.webp');expect(enabled.background).toContain('parchment.webp');expect(enabled.grain).toBe('83');
+ await select(page,true);const enabled=await appearance(page);expect(enabled.terrains).toBeGreaterThan(0);expect(enabled.vines).toBe(48);expect(enabled.raised).toBe('true');expect(enabled.wood).toContain(assetUrl('/assets/textures/wood.webp'));expect(enabled.background).toContain(assetUrl('/assets/textures/parchment.webp'));expect(enabled.grain).toBe('83');
  expect(enabled.layers).toEqual(['rgb(39, 102, 74)','rgb(121, 166, 76)','rgb(193, 201, 154)','rgb(233, 198, 108)']);
  expect(await current(page)).toEqual(game);expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe('on');
  await estate.screenshot({path:info.outputPath('design-on.png')});await page.reload();await expect(page.locator('[data-game-revision]')).toHaveAttribute('data-game-revision',String(game.revision));await expect(page.locator('[data-terrain-surface]').first()).toBeVisible();expect(await appearance(page)).toEqual(enabled);expect(await current(page)).toEqual(game);

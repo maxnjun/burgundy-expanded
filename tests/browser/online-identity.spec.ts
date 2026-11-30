@@ -32,7 +32,7 @@ test("online names, unique colors, editable own lobby profile and 58px dice surv
    for(const d of await dice.all()){await expect(d).toHaveAttribute("data-player-color",color);await expect(d).toHaveCSS("background-color",rgb);const box=await d.boundingBox();expect(box!.width).toBe(58);expect(box!.height).toBe(58);}
    await expect(screen.locator('.online-player[data-player-color="purple"] h2')).toContainText("보라 영주");await expect(screen.locator('.online-player[data-player-color="pink"] h2')).toContainText("분홍 영주");
    await expect(screen.locator('.online-profile')).toHaveCount(0);
-   const controls=screen.getByLabel("온라인 합법 행동",{exact:true});await controls.scrollIntoViewIfNeeded();await screen.screenshot({path:info.outputPath(`identity-${color}-controls.png`)});
+   const controls=screen.getByLabel("온라인 게임 조작",{exact:true});await controls.scrollIntoViewIfNeeded();await screen.screenshot({path:info.outputPath(`identity-${color}-controls.png`)});
    const bounds=await dice.first().boundingBox();expect(bounds!.x).toBeGreaterThanOrEqual(0);expect(bounds!.x+bounds!.width).toBeLessThanOrEqual((await screen.viewportSize())!.width);
   }
   await press(page.getByLabel("온라인 주사위 1",{exact:true}));await expect(page.getByLabel("온라인 주사위 1",{exact:true})).toHaveAttribute("aria-pressed","true");

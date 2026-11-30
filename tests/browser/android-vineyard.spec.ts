@@ -15,8 +15,8 @@ async function swipe(page:Page,target:ReturnType<Page['locator']>,direction:'lef
  const cdp=await page.context().newCDPSession(page);
  try{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]});for(let n=1;n<=12;n++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+(end-x)*n/12,y,id:1}]});await page.waitForTimeout(25);}await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}finally{await cdp.detach();}
 }
-async function load(page:Page,g:GameState,zoom=1){
- await page.goto('/');
+async function load(page:Page,g:GameState,zoom=1,design?:'on'|'off'){
+ await page.goto(design?`/?test-design=${design}`:'/');
  const settings=page.getByRole('button',{name:'⚙ 게임 준비',exact:true});await settings.click();
  await page.getByLabel('저장 파일 불러오기',{exact:true}).setInputFiles({name:'vineyard.json',mimeType:'application/json',buffer:Buffer.from(vineyardSave(g,zoom))});
  await expect(settings).toHaveAttribute('aria-expanded','false');await settings.click();
@@ -37,9 +37,13 @@ async function withinRow(page:Page){
 }
 test('Android landscape A–E, finished and empty supply stay reachable at all zooms/designs',async({page},info)=>{
  test.skip(info.project.name!=='desktop-1280','One explicit Android landscape matrix');
+ await page.addInitScript(()=>{
+  const design=new URLSearchParams(location.search).get('test-design');
+  if(design==='on'||design==='off')localStorage.setItem('burgundy-expanded:design-1-v1',design);
+ });
  await page.setViewportSize({width:866,height:364});
- for(const design of ['off','on'])for(const zoom of [.75,1,1.6,2])for(const game of vineyardPhases()){
-  await load(page,game,zoom);await page.evaluate(d=>localStorage.setItem('burgundy-expanded:design-1-v1',d),design);await page.reload();await nativeStyle(page);
+ for(const design of ['off','on'] as const)for(const zoom of [.75,1,1.6,2])for(const game of vineyardPhases()){
+  await load(page,game,zoom,design);await expect(page.locator('html')).toHaveAttribute('data-design-1',design);
   await withinRow(page);await expect(page.locator('[data-vine-supply-kind="depot"] button')).toHaveCount(3);await expect(page.locator('[data-vine-supply-kind="store"] button')).toHaveCount(1);
   const actual=await page.evaluate(()=>JSON.parse(localStorage.getItem('burgundy-expanded:local-v1')!).game.vineyards);expect(actual).toEqual(game.vineyards);
  }
@@ -54,7 +58,7 @@ test('two online seats retain Android supply, acquisition and reconnect',async({
  const isolated=await isolatedRooms(),other=await browser.newContext({viewport:{width:866,height:364},hasTouch:true});
  try{
   for(const ctx of [page.context(),other]){await ctx.route('**/api/rooms{,/**}',async route=>{const q=route.request(),res=await fetch(isolated.url+new URL(q.url()).pathname,{method:q.method(),headers:{...q.headers(),host:new URL(isolated.url).host,origin:isolated.url},body:q.postData()??undefined});await route.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:Buffer.from(await res.arrayBuffer())});});await ctx.routeWebSocket('**/api/rooms/*/live',()=>{});}
-  const guest=await other.newPage();await page.goto('/online');await page.getByLabel('온라인 포도밭 확장',{exact:true}).check();await page.getByRole('button',{name:'2인 방 만들기',exact:true}).click();
+  const guest=await other.newPage();await page.goto('/online');await page.getByLabel('온라인 포도밭 확장',{exact:true}).check();await page.getByLabel('시작 플레이어 결정 방식',{exact:true}).selectOption('manual');await page.getByRole('button',{name:'2인 방 만들기',exact:true}).click();
   const code=await page.getByLabel('공유할 방 코드',{exact:true}).inputValue();await guest.goto(`/online?room=${code}`);await guest.getByLabel('온라인 이름',{exact:true}).fill('공급 참가자');await guest.getByRole('button',{name:'방 참가',exact:true}).click();await expect(guest.getByLabel('공유할 방 코드',{exact:true})).toHaveValue(code);
   const seat=(peer:Page)=>peer.evaluate(()=>JSON.parse(localStorage.getItem('burgundy-online-seat-v1')!));await startLobbyHttp(isolated.url,await seat(page),await seat(guest));
   for(const peer of [page,guest]){await nativeStyle(peer);const cell=peer.locator('[data-can-start="true"]').first();await expect(cell).toBeVisible();await cell.click();await expect(peer.locator('[data-starting-preview="true"]')).toHaveCount(1);await peer.getByRole('button',{name:'턴 종료',exact:true}).click();await expect(peer.locator('[data-can-start="true"]')).toHaveCount(0);}
@@ -95,5 +99,11 @@ test('Android CSS preserves actual vineyard take, placement, rewards, Undo and r
  }
  const placed=await game();expect(placed.vineyards.players['seat-1'].placed[0].used).toHaveLength(2);expect(placed.players[0].workers).toBeGreaterThan(initial.players[0].workers);
  await page.reload();await nativeStyle(page);await expect.poll(game).toEqual(placed);await withinRow(page);
- await page.getByRole('button',{name:'이전 행동으로',exact:true}).click();await expect.poll(async()=>(await game()).players[0].vineyardReserve).toEqual(taken.value.state.players[0].vineyardReserve);
+ // Confirmed vineyard rewards can each have their own checkpoint after placement.
+ const previous=page.getByRole('button',{name:'이전 행동으로',exact:true});
+ for(let count=0;count<4&&(await game()).revision>taken.value.state.revision;count++){
+  const revision=(await game()).revision;
+  await previous.click();await expect.poll(async()=>(await game()).revision).toBeLessThan(revision);
+ }
+ await expect.poll(game).toEqual(taken.value.state);
 });

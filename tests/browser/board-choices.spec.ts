@@ -1,4 +1,5 @@
 import {test,expect,type Locator,type Page} from '@playwright/test';
+import {purchaseTile} from './purchase-gesture';
 import {readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {boardChoice,startVineDiscard,vineyardDiscardGuidance} from '../../src/game/board-choice';
@@ -70,7 +71,7 @@ for(const mode of ['die','shop'] as const)test(`vineyard ${mode}: no discard bef
  await importGame(page,g);
  if(mode==='die')await tap(page.getByRole('button',{name:/^행동 주사위 1 눈/}));
  const tile=page.getByRole('button',{name:new RegExp(`^포도 ${mode==='shop'?'상점':'공급'}.+?${draft.tileId}$`)});
- await tap(tile);
+ if(mode==='shop')await purchaseTile(tile);else await tap(tile);
  await guidance(page,vineyardDiscardGuidance);
  const dialog=page.getByRole('alertdialog',{name:'포도 폐기 확인',exact:true});
  await expect(dialog).toHaveCount(0);

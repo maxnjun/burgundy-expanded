@@ -23,7 +23,7 @@ for(const ordinaryFirst of [false,true])test(`online vine preview spends the sel
   let v=await f.view();expect(v.dice.players['seat-1'].map(d=>d.used)).toEqual([ordinaryFirst,false]);
   for(let guard=0;v.actions.some(a=>a.action.type==='resolve-choice')&&!v.castleAction;guard++){expect(guard).toBeLessThan(8);await page.getByRole('button',{name:'건물 효과 사용하지 않기',exact:true}).click();await expect.poll(async()=>(await f.view()).revision).toBeGreaterThan(v.revision);v=await f.view();}
   expect(v.castleAction).toBe(ordinaryFirst);if(!ordinaryFirst)await page.getByLabel('온라인 주사위 1',{exact:true}).click();await page.getByRole('button',{name:'포도1 일꾼 자원',exact:true}).click();await expect.poll(async()=>(await f.view()).dice.players['seat-1'][0].used).toBe(true);await expect.poll(async()=>(await f.view()).castleAction).toBe(false);await expect(f.guest.locator('[data-vine-slot][data-occupied=true]')).toHaveCount(1);
-  if(!ordinaryFirst){await page.getByText('⚙ 게임 설정',{exact:true}).click();const setting=page.getByRole('checkbox',{name:'상단 턴 안내 따라오기',exact:true}),settingsBox=(await setting.locator('..').boundingBox())!;expect(settingsBox.x).toBeGreaterThanOrEqual(0);expect(settingsBox.x+settingsBox.width).toBeLessThanOrEqual(page.viewportSize()!.width);await page.screenshot({path:info.outputPath('online-guidance-setting.png')});await setting.uncheck();await expect(page.getByLabel('온라인 합법 행동',{exact:true})).toHaveCSS('position','static');await page.reload();await expect(page.locator('main')).toHaveAttribute('data-guidance-pinned','false');}
+  if(!ordinaryFirst){await page.getByText('⚙ 게임 설정',{exact:true}).click();const setting=page.getByRole('checkbox',{name:'상단 턴 안내 따라오기',exact:true}),settingsBox=(await setting.locator('..').boundingBox())!;expect(settingsBox.x).toBeGreaterThanOrEqual(0);expect(settingsBox.x+settingsBox.width).toBeLessThanOrEqual(page.viewportSize()!.width);await page.screenshot({path:info.outputPath('online-guidance-setting.png')});await setting.uncheck();await expect(page.getByLabel('온라인 게임 조작',{exact:true})).toHaveCSS('position','static');await page.reload();await expect(page.locator('main')).toHaveAttribute('data-guidance-pinned','false');}
   await board.screenshot({path:info.outputPath(`vine-${ordinaryFirst?'real-die':'castle'}-first.png`)});
  }finally{await f.close();}
 });
@@ -75,8 +75,15 @@ test('two three and four real duchy numbers and fitted boards remain usable in p
 test('online monastery6 stays separate from a pending free vineyard reward and never buys an unrelated black tile',async({page,browser},info)=>{
  const monastery={type:'monastery',number:6,back:'matching-color'} as const;const game=placed(blackVineFixture(),0,monastery),f=await online(page,browser,info,game);
  try{
-  await page.getByLabel('온라인 수도원6 건물 획득',{exact:true}).check();await expect(page.getByLabel('현재 행동 안내',{exact:true})).toContainText('일꾼 2개');for(const id of game.market.blackDepot.filter(Boolean))await expect(page.locator(`[data-black-depot] [data-tile-id="${id}"]`)).toHaveAttribute('aria-disabled','true');
-  const id=game.market.numberedDepots.flatMap(d=>d.slots).find(s=>s.tileId&&game.tiles[s.tileId].type==='building')!.tileId!;await page.locator(`[data-depot] [data-tile-id="${id}"]`).click();await expect.poll(async()=>(await f.view()).players[0].storage).toContain(id);const v=await f.view();expect(v.players[0].workers).toBe(game.players[0].workers-2);expect(v.players[0].silver).toBe(game.players[0].silver);expect(v.dice).toEqual(game.dice);expect(v.vineyards).toEqual({...game.vineyards,bag:[]});await expect(f.guest.locator('.online-player').first()).toContainText(`일꾼${v.players[0].workers}`);await page.reload();await expect(page.getByLabel('온라인 수도원6 건물 획득',{exact:true})).toHaveCount(0);
+  const options=(await f.view()).actions.flatMap(({action})=>action.type==='use-monastery-six'?[action]:[]);
+  expect(options.length).toBeGreaterThan(0);
+  expect(options.every(action=>!game.market.blackDepot.includes(action.tileId))).toBe(true);
+  const id=game.market.numberedDepots.flatMap(d=>d.slots).find(s=>s.tileId&&game.tiles[s.tileId].type==='building')!.tileId!;
+  await purchaseTile(page.locator(`[data-depot] [data-tile-id="${id}"]`));
+  await expect.poll(async()=>(await f.view()).players[0].storage).toContain(id);
+  const v=await f.view();expect(v.players[0].workers).toBe(game.players[0].workers-2);expect(v.players[0].silver).toBe(game.players[0].silver);expect(v.dice).toEqual(game.dice);expect(v.vineyards).toEqual({...game.vineyards,bag:[]});
+  await expect(f.guest.locator('.online-player').first().getByRole('button',{name:`${game.players[0].name} 일꾼 자원`,exact:true})).toContainText(`일꾼 ${v.players[0].workers}`);
+  await page.reload();await expect(page.getByLabel('온라인 수도원6 건물 획득',{exact:true})).toHaveCount(0);
  }finally{await f.close();}
 });
 

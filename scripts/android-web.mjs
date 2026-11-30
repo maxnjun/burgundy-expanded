@@ -42,7 +42,7 @@ const tsconfig=JSON.parse(await readFile(path.join(input,'tsconfig.json'),'utf8'
 tsconfig.exclude=[...(tsconfig.exclude??[]),'out'];
 await writeFile(path.join(stage,'tsconfig.json'),JSON.stringify(tsconfig));
 await symlink(path.join(root, 'node_modules'), path.join(stage, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
-await writeFile(path.join(stage, 'next.config.mjs'), `export default {output:'export',trailingSlash:true,turbopack:{root:${JSON.stringify(root)}}};\n`);
+await writeFile(path.join(stage, 'next.config.mjs'), "export default {output:'export',trailingSlash:true};\n");
 await cp(path.join(input,'mobile/runtime.tsx'), path.join(stage, 'src/app/native-runtime.tsx'));
 await cp(path.join(input,'mobile/transport.ts'), path.join(stage, 'src/app/transport.ts'));
 await cp(path.join(input,'mobile/native.css'), path.join(stage, 'src/app/native.css'));
@@ -50,7 +50,8 @@ const layoutFile = path.join(stage, 'src/app/layout.tsx');
 const layout = await readFile(layoutFile, 'utf8');
 assert(layout.includes('<DesignProvider>{children}'), 'Root layout changed: review Android integration');
 await writeFile(layoutFile, 'import NativeRuntime from "./native-runtime";\nimport "./native.css";\n' + layout.replace('<DesignProvider>{children}', '<DesignProvider><NativeRuntime/>{children}'));
-const run = spawnSync(process.execPath, [path.join(root, 'node_modules/next/dist/bin/next'), 'build', stage], {
+// The Android AI worker must be bundled into executable JavaScript for offline play.
+const run = spawnSync(process.execPath, [path.join(root, 'node_modules/next/dist/bin/next'), 'build', stage, '--webpack'], {
   cwd: stage, stdio: 'inherit', env: {...process.env, NEXT_PUBLIC_GAME_VERSION: onlineVersion},
 });
 if (run.status !== 0) process.exit(run.status ?? 1);
