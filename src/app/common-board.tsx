@@ -8,6 +8,7 @@ import {playerPaint} from "../game/player-colors";
 import {tileHelpId} from "../game/tile-help";
 
 import {GoodsSpace,type GoodsOption} from "./goods-space";
+import type {ShipGoodsGuideData} from "./ship-goods-guide";
 import { ResourceGlyph,WorkerCostGlyph } from "./resource-icon";
 import { InnStack } from "./inn-stack";
 import {shieldSlotCount,type ShieldLayout} from "../game/shields";
@@ -64,10 +65,11 @@ type CommonBoardState = Pick<GameState,"revision"|"tiles"|"players"|"dice"|"vine
   };
 };
 
-export function CommonBoard({quickPurchase,game,selectedTileId,onSelect,titleFor,zoom,onZoom,actionFor,shieldSelection,showCosts,goodsOptions,onGoods,onGoodsSelecting,shields,costFor,fit=false,tools}: {
+export function CommonBoard({quickPurchase,game,selectedTileId,onSelect,titleFor,zoom,onZoom,actionFor,shieldSelection,showCosts,goodsOptions,goodsGuide,goodsDepot,onGoods,onGoodsSelecting,shields,costFor,fit=false,tools}: {
   game:CommonBoardState;selectedTileId:string|null;onSelect:(id:string)=>void;titleFor:(id:string)=>string;
   zoom:number;onZoom:(zoom:number)=>void;showCosts:boolean;actionFor:(id:string)=>GameAction|null;
-  goodsOptions?:(depot:number)=>readonly GoodsOption[];onGoods?:(a:GameAction)=>void;onGoodsSelecting?:()=>void;
+  goodsOptions?:(depot:number)=>readonly GoodsOption[];goodsGuide?:ShipGoodsGuideData;goodsDepot?:number|null;
+  onGoods?:(a:GameAction)=>void;onGoodsSelecting?:(depot:number)=>void;
   shields?:Pick<ShieldLayout,"slots"|"effectsActive">|null;costFor:(action:GameAction)=>number;
   fit?:boolean;tools?:ReactNode;
   quickPurchase?:boolean;
@@ -146,7 +148,8 @@ export function CommonBoard({quickPurchase,game,selectedTileId,onSelect,titleFor
       {game.players.map((p,i)=>{const x=trackStart+(i%2)*trackWidth/2;return <g key={p.id}><circle cx={x} cy={137+Math.floor(i/2)*35} r="5" fill={playerPaint(p).fill}/><text x={x+15} y={141+Math.floor(i/2)*35} fontSize="11" fill={playerPaint(p).ink}>{p.name.slice(0,8)}{p.id===game.turn.activePlayerId ? " ◀" : ""}</text></g>;})}</g>
       <g><WhiteDie x={60} y={265} value={game.dice.whiteDie}/><text x="83" y="269" className="common-small">흰 주사위</text></g>
       {game.market.numberedDepots.map(depot=>{const [baseX,y]=depotCenters[depot.number-1];const x=baseX;return <g key={depot.number} data-depot={depot.number} aria-label={`${depot.number}번 공급처 상품 ${depot.goods.length}개`}>
-        <GoodsSpace key={`${game.revision}:${game.turn.pendingChoice?.id}`} number={depot.number} goods={depot.goods} x={x} y={y} options={goodsOptions?.(depot.number)} onAction={onGoods} onSelecting={onGoodsSelecting}/>
+        <GoodsSpace key={`${game.revision}:${game.turn.pendingChoice?.id}:${goodsDepot===depot.number}`} number={depot.number} goods={depot.goods} x={x} y={y} options={goodsOptions?.(depot.number)}
+         guide={goodsGuide} choosing={goodsDepot===depot.number} onAction={onGoods} onSelecting={onGoodsSelecting}/>
         <WhiteDie x={x+(depot.number===2||depot.number===3?52:depot.number===5||depot.number===6?-52:0)} y={y-52} value={depot.number}/>
         {depot.slots.map((slot,i)=>{const [tx,ty]=slotCenter(depot.number,i,depot.slots.length);return slot.tileId ? selected(slot.tileId,tx,ty,tileWidth,`${depot.number}번 공급처 ${titleFor(slot.tileId)}`) : <g key={slot.id}><polygon data-numbered-empty="true" points={hex(tx,ty,tileWidth)} fill={terrainPaint[slot.requiredType]} fillOpacity=".45" stroke="#b4ac85" strokeDasharray="3 3"/><title>{`${terrainNames[slot.requiredType]} 빈 공급 칸`}</title></g>;})}
       </g>;})}
