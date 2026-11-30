@@ -189,7 +189,7 @@
  .turn-effect-tools{grid-column:1;grid-row:auto}
  .turn-action-row .turn-controls{width:100%;justify-self:stretch}
 }
-.turn-action-row[data-ship-goods]{grid-template-columns:minmax(0,1fr) minmax(18rem,1fr) auto}
+.turn-action-row[data-ship-goods]{grid-template-columns:minmax(0,1fr) auto auto}
 .turn-action-row[data-ship-goods]>.turn-controls{grid-column:3;grid-row:1}
 .turn-action-row[data-ship-goods]>.turn-effect-tools{grid-column:2/-1;grid-row:2}
 .turn-action-row[data-ship-goods]>.turn-effect-tools:not(:has(button,summary,select,p)){display:none}
