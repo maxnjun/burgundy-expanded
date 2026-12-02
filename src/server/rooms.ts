@@ -5,7 +5,7 @@ import {PLAYER_COLORS,isPlayerColor,playerColorKey} from "../game/player-colors"
 import {roomChanged} from "./room-events";
 import {serverRelease} from "./release";
 import {automaticAction,boardTarget,isAutomaticEffect,phaseAdvanceAction,type BoardTarget} from "../game/direct-actions";
-import {automaticBuildingAction} from "../game/core/engine";
+import {automaticEffectSkip} from "../game/core/engine";
 import {isVineNavigation} from "../game/core/vineyard-effects";
 import {isCastleAction} from "../game/castle-actions";
 import {actionGuidance} from "../game/action-guidance";
@@ -256,27 +256,37 @@ export class RoomStore {
       room.history=beginHistory(room.game,room.logs,true);
       delete room.undoBarrier;
     }
-    // Dead optional effects settle in the same save and create no undo checkpoint.
-    for(let skipped=automaticBuildingAction(room.game);skipped;skipped=automaticBuildingAction(room.game)){
-      const settled=applyCoreAction(room.game,skipped);
-      if(!settled.ok)break;
-      if(!isVineNavigation(room.game,settled.value.state,skipped))room.logs=[createActionLog(room.game,settled.value.state,skipped,"",true),...room.logs].slice(0,60);
-      room.game=settled.value.state;
-    }
-    // Settle in the same room write, even when the next track leader is offline.
-    const advance=phaseAdvanceAction(room.game);
-    if(advance){
-      const settled=applyCoreAction(room.game,advance);
-      if(settled.ok){
-        const beforeAdvance=room.game, logsBeforeAdvance=room.logs;
-        room.logs=[createActionLog(beforeAdvance,settled.value.state,advance),...room.logs].slice(0,60);
-        room.game=settled.value.state;
-        room.history=recordTurnAction(room.history??beginHistory(beforeAdvance,logsBeforeAdvance),beforeAdvance,room.game,advance,logsBeforeAdvance,room.logs,true);
-        delete room.undoBarrier;
-      }
-    }
+    this.settleAutomatic(room);
     room.updatedAt=Date.now();await this.write(room);return this.publicView(room,seat);
   });}
+  /** Complete unavailable effects and phase settlement in the same authoritative write. */
+  private settleAutomatic(room:StoredRoom){
+    const processed=new Set<string>();
+    while(true){
+      const before=room.game,logs=room.logs;
+      const action=automaticEffectSkip(before)??phaseAdvanceAction(before);
+      if(!action)return;
+      const stage=shieldLayout(before)?.rules?.phase?.stage;
+      const key=JSON.stringify([before.turn.phase,before.turn.round,stage,action]);
+      const diagnostic={phase:before.turn.phase,round:before.turn.round,stage:before.turn.stage,revision:before.revision,action:action.type};
+      if(processed.has(key)){
+        console.warn("Automatic room progression repeated a step",diagnostic);
+        return;
+      }
+      processed.add(key);
+      const settled=applyCoreAction(before,action);
+      if(!settled.ok){
+        console.warn("Automatic room progression rejected",{...diagnostic,issues:settled.issues});
+        return;
+      }
+      room.game=settled.value.state;
+      if(!isVineNavigation(before,room.game,action)){
+        room.logs=[createActionLog(before,room.game,action,"",action.type==="resolve-choice"),...logs].slice(0,60);
+      }
+      room.history=recordTurnAction(room.history??beginHistory(before,logs),before,room.game,action,logs,room.logs,true);
+      if(action.type==="advance-phase")delete room.undoBarrier;
+    }
+  }
   private undoReason(room:StoredRoom,playerId:string,kind:"turn"|"action"){
     const owner=room.history&&phaseUndoOwner(room.history,room.game);
     if(owner===playerId&&kind==="action")return "";

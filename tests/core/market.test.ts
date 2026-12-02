@@ -66,6 +66,7 @@ test("two-player finite project supply refills all five phases, discards hexes a
         // Keep all remaining goods in a depot so conservation is exercised as well.
         draft.market.numberedDepots[1].goods.push(...draft.market.roundGoods);
         draft.market.roundGoods=[];draft.turn.stage="phase-end";draft.turn.round=5;
+        for(const dice of Object.values(draft.dice.players))for(const die of dice)die.used=true;
         const beforeGoods=structuredClone(draft.market.numberedDepots.map(d=>d.goods));
         const result=applyCoreAction(draft,{type:"advance-phase",playerId:"seat-1"});
         assert.ok(result.ok,JSON.stringify(result));
@@ -93,6 +94,7 @@ test("3-player phase refill applies exact recipe identity and preserves a valida
     s.turn.stage = "phase-end";
     s.turn.round = 5;
     s.market.roundGoods = [];
+    for(const dice of Object.values(s.dice.players))for(const die of dice)die.used=true;
     const result = applyCoreAction(s, { type: "advance-phase", playerId: "seat-1" });
     assert.ok(result.ok, JSON.stringify(result));
     assert.equal(validateCoreState(result.value.state).valid, true);

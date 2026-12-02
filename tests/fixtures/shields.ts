@@ -32,6 +32,9 @@ export function mount(g:GameState,n:number,index=0):GameState {
 }
 export function stash(g:GameState,tile:Omit<Tile,"id">):{g:GameState;id:string}{const id=`shield-stash:${serial++}`,i=g.players[0].storage.indexOf(null);assert.ok(i>=0);return {id,g:{...g,tiles:{...g.tiles,[id]:{...tile,id} as Tile},players:g.players.map((p,k)=>k===0?{...p,storage:p.storage.map((s,k)=>k===i?id:s)}:p)}};}
 export function choose(g:GameState,match:(o:NonNullable<GameState["turn"]["pendingChoice"]>["options"][number])=>boolean):GameState {const c=g.turn.pendingChoice;assert.ok(c);const o=c.options.find(match);assert.ok(o,`missing option ${c.options.map(o=>o.id)}`);return step(g,{type:"resolve-choice",playerId:c.playerId,choiceId:c.id,optionId:o.id});}
-export function boundary(g:GameState):GameState{return {...g,market:{...g.market,roundGoods:[],numberedDepots:g.market.numberedDepots.map((d,i)=>i===0?{...d,goods:[...d.goods,...g.market.roundGoods]}:d)},dice:{...g.dice,rolledForRound:false,roundGoodsDistributed:false,whiteDie:null},turn:{...g.turn,round:5,stage:"phase-end",activePlayerId:null,pendingChoice:null,pendingEffects:[],actedPlayerIds:[]}};}
+export function completedDice(g:GameState):GameState["dice"]["players"] {
+ return Object.fromEntries(Object.entries(g.dice.players).map(([id,dice])=>[id,dice.map(d=>({...d,used:true})) as unknown as typeof dice]));
+}
+export function boundary(g:GameState):GameState{return {...g,market:{...g.market,roundGoods:[],numberedDepots:g.market.numberedDepots.map((d,i)=>i===0?{...d,goods:[...d.goods,...g.market.roundGoods]}:d)},dice:{...g.dice,players:completedDice(g),rolledForRound:false,roundGoodsDistributed:false,whiteDie:null},turn:{...g.turn,round:5,stage:"phase-end",activePlayerId:null,pendingChoice:null,pendingEffects:[],actedPlayerIds:[]}};}
 export function startPhase(g:GameState){return step(boundary(g),{type:"advance-phase",playerId:orderedPlayers(g)[0]});}
 export function roundtrip(g:GameState){return parseSavedGame(serializeSavedGame({format:"burgundy-local-v1",randomAlgorithm:"counter-v1",game:g,logs:[],view:{zoom:1,focus:false,table:true,boardZooms:{}}})).game;}

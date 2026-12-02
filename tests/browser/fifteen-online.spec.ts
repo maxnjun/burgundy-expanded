@@ -14,6 +14,7 @@ import type {GameState} from '../../src/game/types';
 import type {RoomView} from '../../src/server/rooms';
 import {townHallReserveFixture} from '../fixtures/ver2';
 import {prepareTileEffect} from '../../src/game/core/effects';
+import {lastTurnWithEmptyBlackMarket} from '../fixtures/phase-progression';
 
 test.setTimeout(90_000);
 for(const ordinaryFirst of [false,true])test(`online vine preview spends the selected die or castle action separately ordinaryFirst=${ordinaryFirst}`,async({page,browser},info)=>{
@@ -36,6 +37,30 @@ async function online(page:Page,browser:Browser,info:TestInfo,game:GameState){
  await page.addInitScript(s=>localStorage.setItem('burgundy-online-seat-v1',JSON.stringify(s)),owner);await context.addInitScript(s=>localStorage.setItem('burgundy-online-seat-v1',JSON.stringify(s)),other);await page.goto('/online');const guest=await context.newPage();await guest.goto('/online');
  return {guest,view:async()=>await(await fetch(`${server.url}/api/rooms/${owner.id}`,{headers:{Authorization:`Bearer ${owner.token}`}})).json() as RoomView,close:async()=>{await context.close();await server.close();}};
 }
+
+test('both seats see the round leader after an authoritative empty shield 15 skip and reconnect',async({page,browser},info)=>{
+ const before=lastTurnWithEmptyBlackMarket(),f=await online(page,browser,info,before);
+ try{
+   const heading=(p:Page)=>p.locator('.online-controls .turn-heading');
+   for(const peer of [page,f.guest])await expect(heading(peer)).toHaveText('A페이즈 5라운드 규칙B');
+   await f.guest.getByRole('button',{name:'턴 종료',exact:true}).click();
+   await expect(page.getByRole('button',{name:'방패 유지',exact:true})).toBeEnabled();
+   const upkeep=await f.view();
+   expect(upkeep.shields?.rules?.phase?.freeDone).toEqual([15]);
+   expect(upkeep.players).toEqual(before.players);
+   expect(upkeep.finalScores).toBeNull();
+   expect(upkeep.logs.filter(line=>line.includes('합법 배치 없음'))).toHaveLength(1);
+   await page.reload();
+   await page.getByRole('button',{name:'방패 유지',exact:true}).click();
+   for(const peer of [page,f.guest])await expect(heading(peer)).toHaveText('B페이즈 1라운드 규칙A');
+   await expect(f.guest.getByRole('button',{name:'주사위 굴리기',exact:true})).toHaveCount(0);
+   await page.getByRole('button',{name:'주사위 굴리기',exact:true}).click();
+   await expect(page.getByLabel('현재 행동 안내',{exact:true})).toHaveText('주사위를 굴리고 있습니다.');
+   await expect(heading(page)).toHaveText('B페이즈 1라운드 규칙A');
+   await expect.poll(async()=>(await f.view()).stage).toBe('player-turn');
+   await expect(heading(f.guest)).toHaveText('B페이즈 1라운드 규칙A');
+ }finally{await f.close();}
+});
 
 test('online vineyard rotates actual preview, syncs both seats, restores the entire reward chain and keeps manual turns',async({page,browser},info)=>{
  const game=vineFixture(),f=await online(page,browser,info,game);

@@ -22,7 +22,7 @@ export function monasteryNumbers(state: Pick<GameState,"tiles"> & {readonly play
 export const storageCapacity=(state:GameState,player:PlayerState)=>monasteryNumbers(state,player).includes(32)?4:3;
 
 /** Larger positions lead; each stack is top-to-bottom, independent of seat order. PDF pp.5-7. */
-export function orderedPlayers(state: GameState): readonly string[] {
+export function orderedPlayers(state: {turn:Pick<GameState["turn"],"orderTrack">}): readonly string[] {
   return [...state.turn.orderTrack].sort((a, b) => b.position - a.position).flatMap(space => space.players);
 }
 
@@ -61,6 +61,13 @@ export function validateCoreState(state: GameState): ValidationResult {
       state.dice.whiteDie === null || state.market.roundGoods.length !== 5 - state.turn.round)) issue("Inconsistent player turn");
     if (state.turn.stage === "round-setup" && (state.status !== "playing" || state.turn.activePlayerId !== null ||
       state.turn.actedPlayerIds.length || state.dice.rolledForRound || state.dice.roundGoodsDistributed)) issue("Inconsistent round setup");
+    if (state.status === "finished") {
+      if(state.turn.stage !== "finished" || state.turn.phase !== "E" || state.turn.round !== 5 ||
+        state.turn.activePlayerId !== null || state.turn.pendingChoice || state.turn.pendingEffects.length ||
+        state.turn.castleActions?.length || state.vineyards?.stack.length || state.market.roundGoods.length ||
+        !state.finalScores || state.finalScores.length !== ids.length ||
+        ids.some(id=>state.finalScores!.filter(score=>score.playerId===id).length!==1)) issue("Inconsistent final settlement");
+    } else if(state.turn.stage==="finished"||state.finalScores!==null) issue("Final settlement requires a finished game");
     if(!validVineyards(state))issue("Invalid vineyard conservation, reservations or effects");
     if(!validDiscardedTiles(state))issue("Invalid phase discarded tile history");
     if(!validCastleActions(state))issue("Invalid deferred castle actions");

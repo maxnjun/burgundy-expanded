@@ -10,6 +10,7 @@ function act(state: GameState, action: GameAction) { const result = applyCoreAct
 function phaseEnd(): TestState {
   const s = coreFixture(); s.turn.stage = "phase-end"; s.turn.round = 5; s.turn.activePlayerId = null;
   s.market.roundGoods = []; s.dice.rolledForRound = false; s.dice.roundGoodsDistributed = false; s.dice.whiteDie = null;
+  for (const dice of Object.values(s.dice.players)) for (const die of dice) die.used=true;
   return s;
 }
 
@@ -60,6 +61,7 @@ test("final totals take priority over all tie-breaks", () => {
 test("phase refill preserves depot goods, consumes unique reserve tiles and removes leftovers", () => {
   const s = structuredClone(createPracticeSession({ names:["a","b"],seed:"refill" })) as TestState;
   s.turn.stage="phase-end"; s.turn.round=5; s.market.roundGoods=[];
+  for (const dice of Object.values(s.dice.players)) for (const die of dice) die.used=true;
   s.market.numberedDepots[0].goods.push({id:"depot-retained",type:6});
   const oldIds=s.market.numberedDepots.flatMap(d=>d.slots.map(s=>s.tileId!));
   const next=act(s,{type:"advance-phase",playerId:"seat-1"});

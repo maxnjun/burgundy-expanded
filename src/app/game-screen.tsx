@@ -67,7 +67,7 @@ import { parseSavedGame, serializeSavedGame, type SavedGame } from "../game/save
 import {downloadSave} from './save-download';
 import {readLocalSave,writeLocalSave} from './local-save';
 import { chooseComputerAction } from "../game/computer";
-import { directActions, directBoardAction, boardTarget, directShieldActions, directCost, automaticAction, isAutomaticEffect } from "../game/direct-actions";
+import { directActions, directBoardAction, boardTarget, directShieldActions, directCost, automaticAction, isAutomaticEffect, phaseAdvanceAction } from "../game/direct-actions";
 import { FortressMarkers } from "./fortress-markers";
 import { fortressLinesFor } from "../game/boards/fortress-lines";
 
@@ -130,6 +130,7 @@ export default function GameScreen() {
   const [selectedVineTileId,setSelectedVineTileId]=useState<string|null>(null);
   const [vineRotation,setVineRotation]=useState(0);
   const dispatched=useRef<GameState|null>(null);
+  const failedAutomatic=useRef<GameState|null>(null);
   const [ordinaryConfirmation,setConfirmation]=useState<GameAction|null>(null);
   const [choiceDraft,setChoiceDraft]=useState<BoardChoiceDraft|null>(null);
   const [shieldDicePair,setShieldDicePair]=useState("");
@@ -289,11 +290,19 @@ export default function GameScreen() {
   function selectShieldDie(id:string){selectDie(-1);setPairDie(id);setSelectedTileId(null);setSelectedVineTileId(null);}
   const costLabel=(action:GameAction|null)=>action?`일꾼 ${directCost(game,action)}`:"불가";
   const workersAction=dieAction(i=>i.kind==="take-workers");
-  function run(action: GameAction) {
+  function run(action: GameAction, scheduled=false) {
     if(creating.current||diceRoll.active()||choice.vine&&action!==choice.vineAction)return;
     if(dispatched.current===game)return;
     const result = applyCoreAction(game, action);
-    if (!result.ok) { setNotice(result.issues.some(i => i.code === "unresolved-rule") ? "이 효과는 아직 지원하지 않습니다." : "차례, 주사위 눈, 일꾼과 보관 공간을 확인해 주세요."); return; }
+    if (!result.ok) {
+      if(scheduled){
+        failedAutomatic.current=game;
+        console.warn("Automatic progression rejected",{phase:game.turn.phase,round:game.turn.round,stage:game.turn.stage,revision:game.revision,action:action.type,issues:result.issues});
+        setNotice("단계 진행을 완료할 수 없어 현재 게임을 보존했습니다.");
+        if(computerTurn)setComputerPaused(true);
+      }else setNotice(result.issues.some(i => i.code === "unresolved-rule") ? "이 효과는 아직 지원하지 않습니다." : "차례, 주사위 눈, 일꾼과 보관 공간을 확인해 주세요.");
+      return;
+    }
     const roll=rollForAction(action);
     if(roll)diceRoll.start(roll);
     dispatched.current=game;setCustomPick(null);setChoiceDraft(null);setStartingPreview(null);setPairDie("");setSelectingGoods(null);setSelectedVineTileId(null);
@@ -311,23 +320,29 @@ export default function GameScreen() {
 
   }
 
-  const runAutomatic=useEffectEvent((action:GameAction)=>run(action));
+  const runAutomatic=useEffectEvent((expected:GameState,action:GameAction)=>{
+    if(game===expected&&failedAutomatic.current!==game&&!confirmation&&!settings&&!saveBlocked)run(action,true);
+  });
   useEffect(()=>{
     if(!saveReady||saveBlocked||settings||computerPlayerIds.includes(actorId)||confirmation||diceRoll.roll)return;
-    const action=automaticAction(game,actions);if(!action)return;
-    const timer=setTimeout(()=>runAutomatic(action),350);return()=>clearTimeout(timer);
+    const action=automaticAction(game,actions)??phaseAdvanceAction(game);if(!action)return;
+    const timer=setTimeout(()=>runAutomatic(game,action),350);return()=>clearTimeout(timer);
   },[game,actions,saveReady,saveBlocked,settings,actorId,computerPlayerIds,confirmation,diceRoll.roll]);
 
-  const runComputer = useEffectEvent((action: GameAction) => run(action));
+  const runComputer = useEffectEvent((expected:GameState,decision:ReturnType<typeof chooseComputerAction>) => {
+    if(game!==expected||settings||computerPaused||saveBlocked||dispatched.current===game)return;
+    if(decision.ok)run(decision.value,true);
+    else{
+      console.warn("AI progression paused",{phase:game.turn.phase,round:game.turn.round,stage:game.turn.stage,revision:game.revision,issues:decision.issues});
+      setNotice("AI가 합법 행동을 찾지 못했습니다. 진행을 보존하고 일시정지했습니다."); setComputerPaused(true);
+    }
+  });
   useEffect(()=>()=>{computerWorker.current?.terminate();computerWorker.current=null;},[]);
   useEffect(() => {
     if (!computerPlayerIds.includes(actorId) || computerPaused || game.status === "finished" || !saveReady || saveBlocked || settings || diceRoll.roll) return;
     let detach:(()=>void)|undefined;
     let awaiting=false;
-    const receive=(decision:ReturnType<typeof chooseComputerAction>)=>{
-      if (decision.ok) runComputer(decision.value);
-      else { setNotice("AI가 합법 행동을 찾지 못했습니다. 진행을 보존하고 일시정지했습니다."); setComputerPaused(true); }
-    };
+    const receive=(decision:ReturnType<typeof chooseComputerAction>)=>runComputer(game,decision);
     const timer = setTimeout(() => {
       if(!native){receive(chooseComputerAction(game,actorId));return;}
       try{
@@ -459,7 +474,7 @@ export default function GameScreen() {
     {detailShield!==null&&<ShieldDetails status={shieldStatus(detailShield)} number={detailShield} active={!!shields?.effectsActive} onClose={()=>setDetailShield(null)}/>}
     {notice && <p role="status" className="direct-toast">{notice}</p>}
     {(game.status!=="finished"||!!boundaryOwner)&&<section className="direct-toolbar" aria-label="직접 게임 조작"><CurrentScores players={game.players} current={actorId} ledger={game.scoreLedger} shieldForecast={shieldSevenForecast(game)} forecast={finalScoreForecast(game)}/>
-      <TurnHeading phase={game.turn.phase} round={game.turn.round} player={game.turn.activePlayerId?active:undefined}/><p className="action-guidance" role="status" aria-live="polite" aria-label="현재 행동 안내">{guidance}</p>
+      <TurnHeading phase={game.turn.phase} round={game.turn.round} player={game.status==="finished"?undefined:active}/><p className="action-guidance" role="status" aria-live="polite" aria-label="현재 행동 안내">{guidance}</p>
       <div className="turn-action-row"><div className="direct-resources"><div className="direct-dice" aria-busy={!!diceRoll.roll}>{shownDice(dice,diceRoll.roll).map((d,i)=><button key={d.id} data-motion-piece={`die:${active.id}:${i}`} data-motion-owner={active.id} aria-label={`행동 주사위 ${i+1} 눈 ${d.value}${d.used?" 사용됨":""}`} aria-pressed={dieIndex===i} disabled={!!diceRoll.roll||computerTurn||!!choice.vine||d.used||game.turn.stage!=="player-turn"||!!game.turn.pendingChoice&&!isCastleAction(game)} onClick={()=>selectDie(i)}><DieFace value={d.value} index={i} rolling={!!diceRoll.roll&&(diceRoll.roll.kind==="round"||i===2)}/></button>)}</div><button className="direct-worker" aria-label="일꾼 자원" disabled={!workersAction} onClick={()=>activate(workersAction)}><span data-motion-piece={`resource:${active.id}:worker`} data-motion-owner={active.id}><ResourceIcon type="worker"/></span> <strong aria-label="현재 일꾼">{active.workers}</strong>{workersAction&&<small>+{monasteryNumbers(game,active).includes(14)?4:2}</small>}</button><span><span data-motion-piece={`resource:${active.id}:silver`} data-motion-owner={active.id}><ResourceIcon type="silver"/></span> <b aria-label="현재 은화">{active.silver}</b></span></div>
 
       <div className="turn-effect-tools" aria-label="사용 가능한 효과">{confirmation&&<section role="alertdialog" aria-label={choice.vine?"포도 폐기 확인":"교체 확인"} className="direct-confirm"><p>{choice.vine?"선택한 보관 타일을 폐기하고 포도 타일을 가져옵니다.":"기존 타일이 영구 제거됩니다. 교체하시겠습니까?"}</p><button onClick={()=>run(confirmation)}>교체 확정</button><button onClick={()=>choice.vine?setChoiceDraft({...choice.vine,discardIds:[]}):setConfirmation(null)}>취소</button></section>}{quickPurchase.dialog}{(selectedTileId||selectedShield||selectedVineTileId)&&<button aria-label="선택 취소" onClick={()=>{setSelectedTileId(null);setSelectedVineTileId(null);setSelectedShieldSlot(null);setConfirmation(null);setPurchaseDraft(null);}}>×</button>}{!computerTurn&&game.turn.blackPurchaseUsed&&<small className="purchase-used">이번 턴의 타일 구매 기회를 이미 사용했습니다.</small>}{!computerTurn&&(roundRoll||diceRoll.roll?.kind==="round")&&<button className="outline-button" disabled={!roundRoll||!!diceRoll.roll||settings||!saveReady||saveBlocked} onClick={()=>{if(roundRoll)run(roundRoll);}}>주사위 굴리기</button>}{(choice.selected||choice.vine)&&!computerTurn&&<button className="outline-button" onClick={()=>setChoiceDraft(null)}>{choice.vine?"포도 타일 선택 취소":"다른 타일 선택"}</button>}{goodsGuide&&<ShipGoodsGuide guide={goodsGuide}/>}<ShieldDicePair actions={allShieldCandidates} dice={dice} selected={shieldDicePair} onSelect={setShieldDicePair}/>{monasteryNumbers(game,active).includes(28)&&<button disabled={!permitted({type:"buy-workers",playerId:actorId})} onClick={()=>run({type:"buy-workers",playerId:actorId})}>수도원28 · 은화1 → 일꾼2</button>}{!computerTurn&&!choice.vine&&<CustomBoardActions pick={customPick} onPick={setCustomPick} options={customOptions} players={game.players} tiles={game.tiles} actor={active} revision={game.revision} onAction={activate} onPurchase={(id,keyboard)=>quickPurchase.tap(id,purchasesFor(id),keyboard)} reserveMode={custom?.mode==="reserve"} onReserve={open=>setCustomDraft(open?{revision:game.revision,mode:"reserve",cellId:""}:null)} recolorMode={custom?.mode==="recolor"} onRecolor={open=>setCustomDraft(open?{revision:game.revision,mode:"recolor",cellId:""}:null)} cellId={custom?.cellId??""} onCell={cellId=>setCustomDraft(cellId?{revision:game.revision,mode:"recolor",cellId}:null)} tileName={titleFor}/>}{shields?.effectsActive && <div className="shield-rule-tools">

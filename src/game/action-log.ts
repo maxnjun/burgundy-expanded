@@ -66,7 +66,10 @@ export function createActionLog(before:GameState,after:GameState,action:GameActi
  }
  const tileId=intent&&'tileId' in intent?intent.tileId:payload?.vineBlack?.tileId??payload?.tileId??(action.type==='buy-black-tile'||action.type==='use-monastery-six'?action.tileId:action.type==='extension'&&action.extensionId==='vineyards'?(action.payload as {tileId?:string}).tileId:action.type==='place-starting-castle'?p.storage[0]??undefined:undefined);
  const building=automatic&&action.type==='resolve-choice'&&action.optionId==='skip'?blockedBuilding(before):null;
- const label=building?`${buildingEffectName(building)} 자동 건너뜀 (사용 가능한 방법 없음)`:actionLabel(before,action);
+ const label=building?`${buildingEffectName(building)} 자동 건너뜀 (사용 가능한 방법 없음)`:
+  action.type==="advance-phase"&&after.turn.stage==="phase-end"?"단계 종료 효과 처리":
+  automatic&&action.type==="resolve-choice"&&/^free:(14|15):none$/.test(action.optionId)?
+    `방패${action.optionId.split(":")[1]} · 합법 배치 없음 · 자동 건너뜀`:actionLabel(before,action);
  return JSON.stringify({format:'action-log-v1',playerId:p.id,playerColor:playerColorKey(p),text:[prefix,p.name,label,...delta].filter(Boolean).join(' · '),dice,...(tileId?{tileId}:{})});
 }
 export function readActionLog(record:string):ActionLogData {

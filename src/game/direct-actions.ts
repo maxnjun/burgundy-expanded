@@ -1,4 +1,5 @@
-import { automaticBuildingAction, listCoreActionOptions, validateCoreAction } from "./core/engine";
+import { automaticEffectSkip, listCoreActionOptions, validateCoreAction } from "./core/engine";
+import {phaseSettlementReady} from "./core/phases";
 import { orderedPlayers } from "./core/state";
 import { shieldLayout, shieldWorkerSteps, shieldWorkerCost, type ShieldAcquireAction } from "./shields";
 import type { ActionIntent, GameAction, GameState,TileType } from "./types";
@@ -53,13 +54,13 @@ export function directCost(game:GameState,action:GameAction):number{
  return 0;
 }
 export function phaseAdvanceAction(game:GameState):Extract<GameAction,{type:"advance-phase"}>|null{
- if(game.status!=="playing"||game.turn.stage!=="phase-end"||game.turn.pendingChoice||game.turn.pendingEffects.length)return null;
+ if(!phaseSettlementReady(game))return null;
  return {type:"advance-phase",playerId:orderedPlayers(game)[0]};
 }
 
 /** Human turns and dice rolls wait for input; fixed rewards and phase settlement are automatic. */
 export function automaticAction(game:GameState,actions:readonly GameAction[]):GameAction|null{
- const reward=automaticBuildingAction(game)??automaticVineReward(game,actions);if(reward)return actions.find(a=>a.type==='resolve-choice'&&a.choiceId===reward.choiceId&&a.optionId===reward.optionId)??null;
+ const reward=automaticEffectSkip(game)??automaticVineReward(game,actions);if(reward)return actions.find(a=>a.type==='resolve-choice'&&a.choiceId===reward.choiceId&&a.optionId===reward.optionId)??null;
  const advance=phaseAdvanceAction(game);
  return advance?actions.find(a=>a.type==="advance-phase"&&a.playerId===advance.playerId)??null:null;
 }

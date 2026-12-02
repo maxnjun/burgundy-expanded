@@ -4,7 +4,7 @@ import {vineIntents,vineTakeIssue,vineValues,executeVine,discardStored} from "..
 import {isCastleAction,suspendCastleAction} from "../castle-actions";
 import {reopenVineOrder,resumeVineyards,VINE_BACK,vineStoreIntents} from "./vineyard-effects";
 import {intentIssue} from "./intents";
-import { settleShieldState, shieldSpecialIssue, applyShieldSpecial } from "./shield-effects";
+import { automaticShieldSkip, settleShieldState, shieldSpecialIssue, applyShieldSpecial } from "./shield-effects";
 import { acquireShieldPreview, shieldAcquireIssue, rewardShieldWorkerGain, shieldLayout, shieldWorkerSteps, recordLegacyExtraDie, diceShieldStatus, dieChangeShield, DIE_CHANGE_COMMAND, type ShieldAcquireAction } from "../shields";
 import type { EngineIssue, EngineResult, Transition, ValidationResult } from "../interfaces";
 import type { DieValue, GameAction, GameState, JsonValue, PlayerState } from "../types";
@@ -17,6 +17,7 @@ import { executeIntent, destinationIssue as tileDestination } from "./intents";
 import { adjustmentValid, planAdjustment } from "./modifiers";
 import {applyRecolor,previewRecolor,recolorTargets,type RecolorTarget} from './territory';
 import {applyCustomShieldAction,customShieldActions,customShieldCommands,customShieldIssue,mayTakeSupply,storageDestinations} from './custom-actions';
+import {validShipChoice} from './ship';
 
 type Mutable<T, D extends unknown[] = []> = D["length"] extends 8 ? T : T extends object ? { -readonly [K in keyof T]: Mutable<T[K], [...D, 0]> } : T;
 type Draft = Mutable<GameState>;
@@ -160,9 +161,12 @@ function finishTurn(draft: Draft) {
 
 /** Atomic, immutable supported transitions; no official board is manufactured or selected here. */
 export function applyCoreAction(state: GameState, action: GameAction): EngineResult<Transition> {
+  if(action?.type==="advance-phase"){
+    try{return advancePhase(state,action.playerId);}
+    catch(error){return failure("invalid-config",error instanceof Error?error.message:"Phase settlement failed");}
+  }
   const validation = validateCoreAction(state, action);
   if (!validation.valid) return { ok: false, issues: validation.issues };
-  if (action.type === "advance-phase") return advancePhase(recordLegacyExtraDie(state), action.playerId);
   let draft = structuredClone(recordLegacyExtraDie(action.type==="use-die"?suspendCastleAction(state):state)) as Draft;
   let player = draft.players.find(p => p.id === action.playerId)!;
   let pages = [6];
@@ -333,6 +337,21 @@ export function automaticBuildingAction(state:GameState):Extract<GameAction,{typ
   }
  }
  return null;
+}
+
+/** Only consume a validated effect with no usable outcome in its current window. */
+export function automaticEffectSkip(state:GameState):Extract<GameAction,{type:"resolve-choice"}>|null {
+ const choice=state.turn.pendingChoice;
+ if(state.status!=="playing"||!choice)return null;
+ const skip=automaticShieldSkip(state)??automaticBuildingAction(state);
+ if(skip)return skip;
+ const kind=(state.turn.pendingEffects[0]?.payload as {kind?:string}|null)?.kind;
+ const noWhiteDie=kind==="white-castle"&&state.dice.whiteDie===null&&
+   choice.options.some(o=>o.id==="skip")&&validPendingChoice(state);
+ const noAdjacentGoods=choice.options.some(o=>o.id==="decline-adjacent")&&
+   choice.options.every(o=>!(o.payload as {goodsIds?:string[]}|null)?.goodsIds?.length)&&validShipChoice(state);
+ const optionId=noWhiteDie?"skip":noAdjacentGoods?"decline-adjacent":null;
+ return optionId?{type:"resolve-choice",playerId:choice.playerId,choiceId:choice.id,optionId}:null;
 }
 
 /** Supported representatives with shortest worker paths; each returned action passes validation. */

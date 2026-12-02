@@ -4,7 +4,7 @@ import { directActions, cheapestDieAction, directShieldActions, directCost, auto
 import { validateCoreState } from "../../src/game/core/state";
 import { applyCoreAction } from "../../src/game/core/engine";
 import { prepareTileEffect } from "../../src/game/core/effects";
-import { setup, mount, placed, roundtrip, stash } from "../fixtures/shields";
+import { setup, mount, placed, roundtrip, stash, boundary } from "../fixtures/shields";
 import type { GameState, Tile } from "../../src/game/types";
 function dice(g:GameState,value:1|2|3|4|5|6,workers=30):GameState{return {...g,players:g.players.map((p,i)=>i===0?{...p,workers}:p),dice:{...g.dice,players:{...g.dice.players,"seat-1":[{...g.dice.players["seat-1"][0],value},g.dice.players["seat-1"][1]]}}};}
 for(const [value,target,cost] of [[1,1,0],[1,2,1],[1,4,3],[1,6,1],[6,1,1]] as const)test(`direct minimum ${value} to ${target} costs ${cost}, preview pure`,()=>{const g=dice(setup(),value),before=JSON.stringify(g),a=cheapestDieAction(directActions(g,"seat-1"),g.dice.players["seat-1"][0].id,i=>i.kind==="take-tile"&&i.depot===target);assert.ok(a);assert.equal(directCost(g,a),cost);assert.equal(JSON.stringify(g),before);const next=applyCoreAction(g,a);assert.ok(next.ok);assert.equal(next.value.state.players[0].workers,g.players[0].workers-cost);assert.equal(next.value.state.dice.players["seat-1"][0].used,true);});
@@ -24,7 +24,7 @@ test("direct automatic complete game saves every intermediate phase and first-ch
  }assert.equal(g.status,"finished");
 });
 
-test("pending action enumeration is immutable and retains canonical resolution validation",()=>{let g=mount(mount(setup(),14),18);g={...g,market:{...g.market,roundGoods:[],numberedDepots:g.market.numberedDepots.map((d,i)=>i===0?{...d,goods:[...d.goods,...g.market.roundGoods]}:d)},dice:{...g.dice,rolledForRound:false,roundGoodsDistributed:false,whiteDie:null},turn:{...g.turn,round:5,stage:"phase-end",activePlayerId:null,pendingChoice:null,pendingEffects:[],actedPlayerIds:[]}};const start=automaticAction(g,directActions(g,"seat-1"));assert.ok(start);const result=applyCoreAction(g,start);assert.ok(result.ok);g=result.value.state;const before=JSON.stringify(g),actions=directActions(g,"seat-1"),choice=actions.find(a=>a.type==="resolve-choice");assert.ok(choice);assert.ok(applyCoreAction(g,choice).ok);assert.equal(JSON.stringify(g),before);assert.equal(automaticAction(g,actions),null);});
+test("pending action enumeration is immutable and retains canonical resolution validation",()=>{let g=mount(mount(setup(),14),18);g=boundary(g);const start=automaticAction(g,directActions(g,"seat-1"));assert.ok(start);const result=applyCoreAction(g,start);assert.ok(result.ok);g=result.value.state;const before=JSON.stringify(g),actions=directActions(g,"seat-1"),choice=actions.find(a=>a.type==="resolve-choice");assert.ok(choice);assert.ok(applyCoreAction(g,choice).ok);assert.equal(JSON.stringify(g),before);assert.equal(automaticAction(g,actions),null);});
 
 for(const count of [2,3,4])test(`human ${count}p spent dice retain a legal explicit end and never auto-pass`,()=>{
  const initial=setup(count),g={...initial,dice:{...initial.dice,players:{...initial.dice.players,"seat-1":[{...initial.dice.players["seat-1"][0],used:true},{...initial.dice.players["seat-1"][1],used:true}] as const}}};

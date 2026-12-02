@@ -1,6 +1,6 @@
 import { LIVESTOCK_NAMES } from "../tile-help";
 import {keyOccupant,storedWeight,compactVineStorage,discardStored,VINE_TILES} from "../vineyards";
-import type { GameState, JsonValue, PendingChoice, PlayerState, DieValue } from "../types";
+import type { GameAction, GameState, JsonValue, PendingChoice, PlayerState, DieValue } from "../types";
 import { hasShield, shieldLayout, setShieldLayout, acquireShieldPreview, shieldSlotCount, diceShieldStatus, dieChangeShield, shieldRoundNumber, shieldWorkerSteps, shieldWorkerCost,goodsCapacity, type ShieldAcquireAction } from "../shields";
 import { drawDie } from "./random";
 import { placementIssue } from "./placement";
@@ -83,6 +83,18 @@ export function validShieldChoice(state:GameState):boolean {
     if(w.kind==="shield-phase"&&(state.turn.stage!=="phase-end"||!shieldLayout(state)?.rules?.phase||!phaseOptions(state,p).length))return false;
     return JSON.stringify(choice.options)===JSON.stringify(optionsFor(state,p,w));
   }catch{return false;}
+}
+export function automaticShieldSkip(state:GameState):Extract<GameAction,{type:"resolve-choice"}>|null {
+  const kind=windowOf(state)?.kind,choice=state.turn.pendingChoice;
+  if(!choice?.options.length)return null;
+  const option=choice.options[0];
+  const unavailable=kind==="shield-phase"&&shieldLayout(state)?.rules?.phase?.stage==="free"&&
+    choice.options.every(o=>/^free:(14|15):none$/.test(o.id));
+  const noGoods=kind==="shield-five"&&choice.options.length===1&&option.id==="shield5:skip";
+  if((unavailable||noGoods)&&validShieldChoice(state)){
+    return {type:"resolve-choice",playerId:choice.playerId,choiceId:choice.id,optionId:option.id};
+  }
+  return null;
 }
 export function prepareShieldFive(state:GameState,playerId:string,tileId:string):GameState {
   return hasShield(state,playerId,5)?prepare(state,playerId,{kind:"shield-five",tileId}):state;

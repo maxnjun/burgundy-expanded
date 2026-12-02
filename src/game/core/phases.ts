@@ -2,7 +2,7 @@ import {refillVineyards,vineScore} from "../vineyards";
 import {recordPhaseDiscards} from '../discarded-tiles';
 import { supplyInn } from "../inns";
 import { startShieldPhase } from "./shield-effects";
-import { hasShield, shieldLayout, setShieldLayout, rewardShieldWorkerGain,SHIELD_POINTS,SHIELD_SEVEN_BONUS_LABEL,shieldSevenBonusPoints,supplyPhaseShield } from "../shields";
+import { hasShield, shieldLayout, setShieldLayout, recordLegacyExtraDie, rewardShieldWorkerGain,SHIELD_POINTS,SHIELD_SEVEN_BONUS_LABEL,shieldSevenBonusPoints,supplyPhaseShield } from "../shields";
 import type { EngineResult, GameEndResult, Transition } from "../interfaces";
 import type { GameState, Phase, PlayerState, ScoreBreakdown, ScoreEntry, Tile } from "../types";
 import { drawSupplyTile } from "./supply";
@@ -75,17 +75,27 @@ export function checkCoreGameEnd(state: GameState): EngineResult<GameEndResult> 
   return { ok: true, value: { ended: true, scores: state.finalScores, winnerIds: [ranked[0].playerId] } };
 }
 
+export function phaseSettlementReady(state:GameState):boolean {
+  return state.status==="playing"&&state.turn.stage==="phase-end"&&state.turn.round===5&&
+    state.turn.activePlayerId===null&&state.turn.actedPlayerIds.length===0&&state.market.roundGoods.length===0&&
+    !state.dice.rolledForRound&&!state.dice.roundGoodsDistributed&&Object.values(state.dice.players).every(dice=>dice.every(d=>d.used))&&
+    !state.turn.pendingChoice&&!state.turn.pendingEffects.length&&!state.turn.castleActions?.length&&!state.vineyards?.stack.length;
+}
+
 /** Layout and pool contents are injected. This does not certify their official accuracy. */
 export function advancePhase(state: GameState, playerId: string): EngineResult<Transition> {
   const valid = validateCoreState(state);
   if (!valid.valid) return { ok: false, issues: valid.issues };
-  if (state.status !== "playing" || state.turn.stage !== "phase-end" || state.turn.round !== 5 ||
-    state.turn.activePlayerId !== null || state.market.roundGoods.length || state.turn.pendingChoice || state.turn.pendingEffects.length || playerId !== orderedPlayers(state)[0]) {
+  if (!phaseSettlementReady(state)||playerId!==orderedPlayers(state)[0]) {
     return { ok: false, issues: [{ code: "illegal-action", message: "Only a completed phase may advance, once, by the track leader" }] };
   }
+  state=recordLegacyExtraDie(state);
   if(shieldLayout(state)?.effectsActive){
     const boundary=startShieldPhase(state);
-    if(shieldLayout(boundary)!.rules!.phase!.stage!=="ready")return {ok:true,value:{state:{...boundary,revision:state.revision+1},events:[{type:"shield:phase-choices",playerId,source:{...source,pages:[17,18]},payload:null}]}};
+    if(shieldLayout(boundary)!.rules!.phase!.stage!=="ready"||!phaseSettlementReady(boundary)){
+      const check=validateCoreState(boundary);
+      return check.valid?{ok:true,value:{state:{...boundary,revision:state.revision+1},events:[{type:"shield:phase-choices",playerId,source:{...source,pages:[17,18]},payload:null}]}}:{ok:false,issues:check.issues};
+    }
     state=boundary;
   }
   let draft = structuredClone(state) as Mutable<GameState>;

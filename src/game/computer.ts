@@ -10,7 +10,8 @@ import { shieldChoiceValue, shieldExtensionValue } from "./computer-shields";
 import {customTradeSpaces} from "./custom-trade-routes";
 import { resolvePlacement } from "./core/placement";
 import {previewRecolor,type RecolorTarget} from './core/territory';
-import {applyCoreAction,automaticBuildingAction} from './core/engine';
+import {applyCoreAction} from './core/engine';
+import {automaticAction} from './direct-actions';
 import {VINE_BACK} from './core/vineyard-effects';
 import { FINAL_RESOURCE_POINTS } from "./score-summary";
 
@@ -25,7 +26,7 @@ export function chooseComputerAction(state: GameState, playerId = state.turn.act
   const player = state.players.find(p => p.id === playerId)!;
   const choices = options.value.actions;
   if (!choices.length) return { ok: false, issues: [{ code: "illegal-action", message: "No legal computer action in this state" }] };
-  const automatic=automaticBuildingAction(state);
+  const automatic=automaticAction(state,choices);
   if(automatic&&automatic.playerId===playerId)return {ok:true,value:automatic};
   const value = (action: GameAction): number => {
     if(action.type==="place-starting-castle")return action.cellId===player.duchy.startingCastleCellId?11000:10000;
